@@ -1,0 +1,98 @@
+import {
+  IsString,
+  IsNotEmpty,
+  IsOptional,
+  IsNumber,
+  IsEnum,
+  IsArray,
+  ValidateNested,
+  Min,
+  MaxLength,
+  IsDateString,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { PurchaseType } from '@prisma/client';
+
+export class PurchaseDetailDto {
+  @IsString()
+  @IsNotEmpty({ message: 'ID produk tidak boleh kosong' })
+  productId!: string;
+
+  @IsNumber({}, { message: 'Harga beli harus berupa angka' })
+  @Min(0)
+  purchasePrice!: number;
+
+  @IsNumber({}, { message: 'Jumlah harus berupa angka' })
+  @Min(0.0001, { message: 'Jumlah harus lebih dari 0' })
+  quantity!: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discount1?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discount2?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discount3?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discount4?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  taxPct?: number;
+}
+
+export class CreatePurchaseDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Nomor faktur tidak boleh kosong' })
+  @MaxLength(50)
+  invoiceNumber!: string;
+
+  @IsDateString({}, { message: 'Tanggal pembelian harus berupa tanggal valid' })
+  purchaseDate!: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'ID supplier tidak boleh kosong' })
+  supplierId!: string;
+
+  @IsEnum(PurchaseType, { message: 'Tipe pembelian harus tunai, kredit, atau konversi' })
+  purchaseType!: PurchaseType;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  downPayment?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  taxRate?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discount?: number;
+
+  @IsOptional()
+  @IsDateString()
+  dueDate?: string;
+
+  @IsOptional()
+  @IsString()
+  taxInvoiceNo?: string;
+
+  @IsArray({ message: 'Detail pembelian harus berupa array' })
+  @ValidateNested({ each: true })
+  @Type(() => PurchaseDetailDto)
+  details!: PurchaseDetailDto[];
+}

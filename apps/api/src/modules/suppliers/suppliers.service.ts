@@ -1,0 +1,241 @@
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CreateSupplierDto } from './dto/create-supplier.dto';
+import { UpdateSupplierDto } from './dto/update-supplier.dto';
+import { QuerySupplierDto } from './dto/query-supplier.dto';
+
+/**
+ * Paginated result wrapper.
+ */
+export interface PaginatedResult<T> {
+  data: T[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+@Injectable()
+export class SuppliersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Get paginated list of suppliers with optional filters.
+   */
+  async findAll(query: QuerySupplierDto): Promise<PaginatedResult<any>> {
+    const { page = 1, limit = 20, search, isActive, sortBy = 'name', sortOrder = 'asc' } = query;
+
+    const skip = (page - 1) * limit;
+
+    // Build where clause
+    const where: any = {};
+
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { code: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    if (isActive !== undefined) {
+      where.isActive = isActive;
+    }
+
+    // Execute queries in parallel
+    const [data, total] = await Promise.all([
+      this.prisma.supplier.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { [sortBy]: sortOrder },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          address: true,
+          phone: true,
+          contactPerson: true,
+          creditTermDays: true,
+          totalPurchases: true,
+          outstandingAp: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      this.prisma.supplier.count({ where }),
+    ]);
+
+    const totalPages = Math.ceil(total / limit);
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages,
+      },
+    };
+  }
+
+  /**
+   * Get a single supplier by ID, including outstanding AP.
+   */
+  async findOne(id: string): Promise<any> {
+    const supplier = await this.prisma.supplier.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        address: true,
+        phone: true,
+        contactPerson: true,
+        creditTermDays: true,
+        totalPurchases: true,
+        outstandingAp: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!supplier) {
+      throw new NotFoundException('Supplier tidak ditemukan');
+    }
+
+    return supplier;
+  }
+
+  /**
+   * Create a new supplier.
+   */
+  async create(dto: CreateSupplierDto): Promise<any> {
+    // Check if code already exists
+    const existingSupplier = await this.prisma.supplier.findUnique({
+      where: { code: dto.code },
+    });
+
+    if (existingSupplier) {
+      throw new ConflictException(
+        `Kode supplier "${dto.code}" sudah digunakan`,
+      );
+    }
+
+    const supplier = await this.prisma.supplier.create({
+      data: {
+        code: dto.code,
+        name: dto.name,
+        address: dto.address,
+        phone: dto.phone,
+        contactPerson: dto.contactPerson,
+        creditTermDays: dto.creditTermDays ?? 0,
+      },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        address: true,
+        phone: true,
+        contactPerson: true,
+        creditTermDays: true,
+        totalPurchases: true,
+        outstandingAp: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return supplier;
+  }
+
+  /**
+   * Update an existing supplier.
+   */
+  async update(id: string, dto: UpdateSupplierDto): Promise<any> {
+    // Check if supplier exists
+    const existingSupplier = await this.prisma.supplier.findUnique({
+      where: { id },
+    });
+
+    if (!existingSupplier) {
+      throw new NotFoundException('Supplier tidak ditemukan');
+    }
+
+    // If updating code, check for conflicts
+    if (dto.code && dto.code !== existingSupplier.code) {
+      const codeConflict = await this.prisma.supplier.findUnique({
+        where: { code: dto.code },
+      });
+
+      if (codeConflict) {
+        throw new ConflictException(
+          `Kode supplier "${dto.code}" sudah digunakan`,
+        );
+      }
+    }
+
+    const supplier = await this.prisma.supplier.update({
+      where: { id },
+      data: {
+        code: dto.code,
+        name: dto.name,
+        address: dto.address,
+        phone: dto.phone,
+        contactPerson: dto.contactPerson,
+        creditTermDays: dto.creditTermDays,
+      },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        address: true,
+        phone: true,
+        contactPerson: true,
+        creditTermDays: true,
+        totalPurchases: true,
+        outstandingAp: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return supplier;
+  }
+
+  /**
+   * Soft delete a supplier (set isActive = false).
+   * Rejects if supplier has outstanding accounts payable.
+   */
+  async softDelete(id: string): Promise<void> {
+    const supplier = await this.prisma.supplier.findUnique({
+      where: { id },
+    });
+
+    if (!supplier) {
+      throw new NotFoundException('Supplier tidak ditemukan');
+    }
+
+    // Prevent deletion if supplier has outstanding AP
+    if (supplier.outstandingAp.toNumber() > 0) {
+      throw new ConflictException(
+        `Tidak dapat menghapus supplier dengan hutang belum lunas sebesar Rp ${supplier.outstandingAp.toNumber().toLocaleString('id-ID')}`,
+      );
+    }
+
+    await this.prisma.supplier.update({
+      where: { id },
+      data: { isActive: false },
+    });
+  }
+}

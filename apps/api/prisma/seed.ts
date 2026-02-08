@@ -1,0 +1,630 @@
+// ============================================================================
+// kOMPRES POS — Database Seed Script
+// Populates realistic Indonesian POS test data
+// ============================================================================
+
+import { PrismaClient } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+
+const prisma = new PrismaClient();
+
+export async function seed() {
+  console.log('--- kOMPRES POS: Seeding database ---\n');
+
+  await prisma.$transaction(async (tx) => {
+    // ========================================================================
+    // CLEANUP — delete in reverse FK order
+    // ========================================================================
+    console.log('[1/11] Cleaning existing data...');
+
+    await tx.saleDetail.deleteMany();
+    await tx.saleReturn.deleteMany();
+    await tx.receivablePayment.deleteMany();
+    await tx.receivableGiro.deleteMany();
+    await tx.invoiceCancellation.deleteMany();
+    await tx.saleAuditLog.deleteMany();
+    await tx.saleHeader.deleteMany();
+
+    await tx.purchaseReturn.deleteMany();
+    await tx.payablePayment.deleteMany();
+    await tx.payableGiro.deleteMany();
+    await tx.purchaseDetail.deleteMany();
+    await tx.purchaseHeader.deleteMany();
+
+    await tx.productAlias.deleteMany();
+    await tx.productPrice.deleteMany();
+    await tx.stockAdjustment.deleteMany();
+    await tx.transferDetail.deleteMany();
+    await tx.transferHeader.deleteMany();
+    await tx.distributionDetail.deleteMany();
+    await tx.distributionHeader.deleteMany();
+    await tx.stockOpnameRecord.deleteMany();
+    await tx.promotion.deleteMany();
+    await tx.product.deleteMany();
+    await tx.category.deleteMany();
+
+    await tx.pointRedemption.deleteMany();
+    await tx.pointBalance.deleteMany();
+    await tx.customerDeposit.deleteMany();
+    await tx.customer.deleteMany();
+
+    await tx.commissionPayment.deleteMany();
+    await tx.salesman.deleteMany();
+    await tx.supplier.deleteMany();
+
+    await tx.cashTransaction.deleteMany();
+    await tx.operationalExpense.deleteMany();
+    await tx.cashierDeposit.deleteMany();
+    await tx.shipment.deleteMany();
+    await tx.store.deleteMany();
+
+    await tx.setting.deleteMany();
+    await tx.printConfig.deleteMany();
+    await tx.transferType.deleteMany();
+
+    await tx.auditLog.deleteMany();
+    await tx.userPermissionOverride.deleteMany();
+    await tx.permission.deleteMany();
+    await tx.user.deleteMany();
+
+    // Reset auto-increment sequences
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE categories_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE settings_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE product_prices_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE product_aliases_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE point_balances_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE permissions_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE user_permission_overrides_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE transfer_types_id_seq RESTART WITH 1",
+    );
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE print_configs_id_seq RESTART WITH 1",
+    );
+
+    // ========================================================================
+    // 1. USERS
+    // ========================================================================
+    console.log('[2/11] Creating users...');
+
+    const SALT_ROUNDS = 12;
+
+    const adminUser = await tx.user.create({
+      data: {
+        uid: 'admin',
+        fullName: 'Administrator',
+        passwordHash: await bcrypt.hash('admin123', SALT_ROUNDS),
+        role: 'super_admin',
+        isActive: true,
+      },
+    });
+
+    const kasir1User = await tx.user.create({
+      data: {
+        uid: 'kasir1',
+        fullName: 'Kasir Satu',
+        passwordHash: await bcrypt.hash('kasir123', SALT_ROUNDS),
+        role: 'cashier',
+        isActive: true,
+      },
+    });
+
+    const gudang1User = await tx.user.create({
+      data: {
+        uid: 'gudang1',
+        fullName: 'Staff Gudang',
+        passwordHash: await bcrypt.hash('gudang123', SALT_ROUNDS),
+        role: 'warehouse',
+        isActive: true,
+      },
+    });
+
+    console.log(
+      `  -> 3 users created: ${adminUser.uid}, ${kasir1User.uid}, ${gudang1User.uid}`,
+    );
+
+    // ========================================================================
+    // 2. CATEGORIES
+    // ========================================================================
+    console.log('[3/11] Creating categories...');
+
+    const catMakanan = await tx.category.create({
+      data: { id: 1, code: 'MKN', name: 'Makanan' },
+    });
+
+    const catMinuman = await tx.category.create({
+      data: { id: 2, code: 'MNM', name: 'Minuman' },
+    });
+
+    const catMieInstan = await tx.category.create({
+      data: { id: 3, code: 'MIE', name: 'Mie Instan', parentId: catMakanan.id },
+    });
+
+    const catATK = await tx.category.create({
+      data: {
+        id: 4,
+        code: 'ATK',
+        name: 'Alat Tulis',
+        description: 'Peralatan tulis kantor',
+      },
+    });
+
+    // Advance the sequence past our manually-set IDs
+    await tx.$executeRawUnsafe(
+      "ALTER SEQUENCE categories_id_seq RESTART WITH 5",
+    );
+
+    console.log(
+      `  -> 4 categories created: ${catMakanan.name}, ${catMinuman.name}, ${catMieInstan.name} (child), ${catATK.name}`,
+    );
+
+    // ========================================================================
+    // 3. PRODUCTS
+    // ========================================================================
+    console.log('[4/11] Creating products...');
+
+    const prodIndomieGoreng = await tx.product.create({
+      data: {
+        code: 'BRG001',
+        name: 'Indomie Goreng',
+        barcode: '8991234567890',
+        unit: 'PCS',
+        categoryId: catMieInstan.id,
+        purchasePrice: 2500,
+        costPrice: 2650,
+        stockActual: 150,
+        taxRate: 11,
+      },
+    });
+
+    const prodIndomieSoto = await tx.product.create({
+      data: {
+        code: 'BRG002',
+        name: 'Indomie Kuah Soto',
+        barcode: '8991234567891',
+        unit: 'PCS',
+        categoryId: catMieInstan.id,
+        purchasePrice: 2500,
+        costPrice: 2600,
+        stockActual: 80,
+      },
+    });
+
+    const prodAqua = await tx.product.create({
+      data: {
+        code: 'BRG003',
+        name: 'Aqua 600ml',
+        barcode: '8991234567892',
+        unit: 'BTL',
+        categoryId: catMinuman.id,
+        purchasePrice: 3000,
+        costPrice: 3200,
+        stockActual: 200,
+      },
+    });
+
+    const prodPulpen = await tx.product.create({
+      data: {
+        code: 'BRG004',
+        name: 'Pulpen Pilot',
+        barcode: '8991234567893',
+        unit: 'PCS',
+        categoryId: catATK.id,
+        purchasePrice: 5000,
+        costPrice: 5500,
+        stockActual: 50,
+      },
+    });
+
+    const prodNonaktif = await tx.product.create({
+      data: {
+        code: 'BRG005',
+        name: 'Produk Nonaktif',
+        unit: 'PCS',
+        isActive: false,
+        stockActual: 0,
+      },
+    });
+
+    console.log(
+      `  -> 5 products created: ${prodIndomieGoreng.name}, ${prodIndomieSoto.name}, ${prodAqua.name}, ${prodPulpen.name}, ${prodNonaktif.name}`,
+    );
+
+    // ========================================================================
+    // 4. PRODUCT PRICES
+    // ========================================================================
+    console.log('[5/11] Creating product prices...');
+
+    const indomieGorengPrices = await Promise.all([
+      tx.productPrice.create({
+        data: {
+          productId: prodIndomieGoreng.id,
+          priceLevel: 1,
+          sellPrice: 3500,
+        },
+      }),
+      tx.productPrice.create({
+        data: {
+          productId: prodIndomieGoreng.id,
+          priceLevel: 2,
+          sellPrice: 3300,
+        },
+      }),
+      tx.productPrice.create({
+        data: {
+          productId: prodIndomieGoreng.id,
+          priceLevel: 3,
+          sellPrice: 3100,
+        },
+      }),
+    ]);
+
+    const aquaPrices = await Promise.all([
+      tx.productPrice.create({
+        data: {
+          productId: prodAqua.id,
+          priceLevel: 1,
+          sellPrice: 4000,
+        },
+      }),
+      tx.productPrice.create({
+        data: {
+          productId: prodAqua.id,
+          priceLevel: 2,
+          sellPrice: 3800,
+        },
+      }),
+    ]);
+
+    console.log(
+      `  -> 5 product prices created (Indomie Goreng: 3 levels, Aqua: 2 levels)`,
+    );
+
+    // ========================================================================
+    // 5. PRODUCT ALIASES
+    // ========================================================================
+    console.log('[6/11] Creating product aliases...');
+
+    const aliases = await Promise.all([
+      tx.productAlias.create({
+        data: {
+          productId: prodIndomieGoreng.id,
+          aliasCode: 'INDOMIE-GR',
+        },
+      }),
+      tx.productAlias.create({
+        data: {
+          productId: prodIndomieGoreng.id,
+          aliasCode: 'MIEGORENG01',
+        },
+      }),
+    ]);
+
+    console.log(
+      `  -> 2 product aliases created for ${prodIndomieGoreng.name}`,
+    );
+
+    // ========================================================================
+    // 6. CUSTOMERS
+    // ========================================================================
+    console.log('[7/11] Creating customers...');
+
+    const custUmum = await tx.customer.create({
+      data: {
+        code: '0000',
+        name: 'UMUM',
+        priceType: 1,
+      },
+    });
+
+    const custJayaAbadi = await tx.customer.create({
+      data: {
+        code: 'C001',
+        name: 'Toko Jaya Abadi',
+        address: 'Jl. Raya No. 10, Jakarta',
+        phone: '021-5551234',
+        priceType: 1,
+        outstandingAr: 500000,
+        creditLimit: 2000000,
+        creditTermDays: 30,
+      },
+    });
+
+    const custMakmurSentosa = await tx.customer.create({
+      data: {
+        code: 'C002',
+        name: 'Toko Makmur Sentosa',
+        address: 'Jl. Merdeka No. 25, Bandung',
+        phone: '022-5555678',
+        priceType: 2,
+        outstandingAr: 0,
+        creditLimit: 5000000,
+      },
+    });
+
+    console.log(
+      `  -> 3 customers created: ${custUmum.name}, ${custJayaAbadi.name}, ${custMakmurSentosa.name}`,
+    );
+
+    // ========================================================================
+    // 7. SUPPLIERS
+    // ========================================================================
+    console.log('[8/11] Creating suppliers...');
+
+    const supIndofood = await tx.supplier.create({
+      data: {
+        code: 'S001',
+        name: 'PT Indofood Sukses Makmur',
+        address: 'Jakarta',
+        phone: '021-1234567',
+        contactPerson: 'Budi',
+        outstandingAp: 1000000,
+      },
+    });
+
+    const supDanone = await tx.supplier.create({
+      data: {
+        code: 'S002',
+        name: 'PT Danone Aqua',
+        address: 'Bekasi',
+        phone: '021-7654321',
+        contactPerson: 'Sari',
+        outstandingAp: 0,
+      },
+    });
+
+    console.log(
+      `  -> 2 suppliers created: ${supIndofood.name}, ${supDanone.name}`,
+    );
+
+    // ========================================================================
+    // 8. SALESMAN
+    // ========================================================================
+    console.log('[9/11] Creating salesman...');
+
+    const salesBudi = await tx.salesman.create({
+      data: {
+        code: 'SL001',
+        name: 'Budi Santoso',
+        isActive: true,
+      },
+    });
+
+    const salesAndi = await tx.salesman.create({
+      data: {
+        code: 'SL002',
+        name: 'Andi Wijaya',
+        isActive: false,
+      },
+    });
+
+    console.log(
+      `  -> 2 salesman created: ${salesBudi.name}, ${salesAndi.name} (inactive)`,
+    );
+
+    // ========================================================================
+    // 9. SETTINGS
+    // ========================================================================
+    console.log('[10/11] Creating settings...');
+
+    const settings = await Promise.all([
+      tx.setting.create({
+        data: {
+          key: 'company_name',
+          value: 'Toko Test kOMPRES',
+          category: 'company',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'company_address',
+          value: 'Jl. Contoh No. 123',
+          category: 'company',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'company_city',
+          value: 'Jakarta',
+          category: 'company',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'company_phone',
+          value: '021-9876543',
+          category: 'company',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'company_npwp',
+          value: '12.345.678.9-012.345',
+          category: 'company',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'ppn_enabled',
+          value: 'true',
+          category: 'tax',
+          valueType: 'boolean',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'ppn_rate',
+          value: '11',
+          category: 'tax',
+          valueType: 'number',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'loyalty_enabled',
+          value: 'true',
+          category: 'loyalty',
+          valueType: 'boolean',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'point_value',
+          value: '10000',
+          category: 'loyalty',
+          valueType: 'number',
+          description: 'Setiap kelipatan berapa rupiah mendapat 1 poin',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'printer_type',
+          value: 'thermal80',
+          category: 'printer',
+          valueType: 'string',
+        },
+      }),
+    ]);
+
+    console.log(`  -> ${settings.length} settings created`);
+
+    // ========================================================================
+    // 10. PURCHASE HEADERS + DETAILS (FIFO batches)
+    // ========================================================================
+    console.log('[11/11] Creating purchases and sale...');
+
+    // Purchase 1: Tunai from PT Indofood, 2026-01-15
+    const purchase1 = await tx.purchaseHeader.create({
+      data: {
+        invoiceNumber: 'PB-2026-0001',
+        purchaseDate: new Date('2026-01-15'),
+        supplierId: supIndofood.id,
+        purchaseType: 'tunai',
+        subtotal: 250000,
+        total: 250000,
+        operator: 'admin',
+        settlement: 'lunas',
+      },
+    });
+
+    const purchaseDetail1 = await tx.purchaseDetail.create({
+      data: {
+        purchaseHeaderId: purchase1.id,
+        productId: prodIndomieGoreng.id,
+        purchasePrice: 2500,
+        quantity: 100,
+        remaining: 60,
+        purchaseDate: new Date('2026-01-15'),
+        purchaseTime: new Date('1970-01-01T08:00:00Z'),
+      },
+    });
+
+    // Purchase 2: Kredit from PT Indofood, 2026-02-01
+    const purchase2 = await tx.purchaseHeader.create({
+      data: {
+        invoiceNumber: 'PB-2026-0002',
+        purchaseDate: new Date('2026-02-01'),
+        supplierId: supIndofood.id,
+        purchaseType: 'kredit',
+        subtotal: 260000,
+        total: 260000,
+        operator: 'admin',
+        settlement: 'belum_lunas',
+        dueDate: new Date('2026-03-03'),
+      },
+    });
+
+    const purchaseDetail2 = await tx.purchaseDetail.create({
+      data: {
+        purchaseHeaderId: purchase2.id,
+        productId: prodIndomieGoreng.id,
+        purchasePrice: 2600,
+        quantity: 100,
+        remaining: 90,
+        discount1: 5,
+        purchaseDate: new Date('2026-02-01'),
+        purchaseTime: new Date('1970-01-01T10:30:00Z'),
+      },
+    });
+
+    console.log(
+      `  -> 2 purchase headers created: ${purchase1.invoiceNumber}, ${purchase2.invoiceNumber}`,
+    );
+    console.log(
+      `  -> 2 purchase details created (FIFO batches for ${prodIndomieGoreng.name})`,
+    );
+
+    // ========================================================================
+    // 11. SALE HEADER (customer transaction history)
+    // ========================================================================
+    const sale1 = await tx.saleHeader.create({
+      data: {
+        invoiceNumber: 'FJ-2026-0001',
+        saleDate: new Date('2026-02-05'),
+        saleTime: new Date('1970-01-01T14:30:00Z'),
+        paymentType: 'tunai',
+        customerId: custJayaAbadi.id,
+        subtotal: 35000,
+        total: 35000,
+        totalPaid: 35000,
+        operator: 'kasir1',
+        settlement: 'lunas',
+      },
+    });
+
+    console.log(`  -> 1 sale header created: ${sale1.invoiceNumber}`);
+
+    // ========================================================================
+    // SUMMARY
+    // ========================================================================
+    console.log('\n========================================');
+    console.log('  SEED COMPLETE — Summary');
+    console.log('========================================');
+    console.log(`  Users:            3`);
+    console.log(`  Categories:       4 (2 root, 1 child, 1 standalone)`);
+    console.log(`  Products:         5 (4 active, 1 inactive)`);
+    console.log(`  Product Prices:   5 (3 for Indomie, 2 for Aqua)`);
+    console.log(`  Product Aliases:  2 (for Indomie Goreng)`);
+    console.log(`  Customers:        3 (1 walk-in, 2 toko)`);
+    console.log(`  Suppliers:        2`);
+    console.log(`  Salesman:         2 (1 active, 1 inactive)`);
+    console.log(`  Settings:         10`);
+    console.log(`  Purchases:        2 headers, 2 details (FIFO)`);
+    console.log(`  Sales:            1 header`);
+    console.log('========================================\n');
+  });
+}
+
+export default seed;
+
+// Only auto-run when executed directly (e.g., `ts-node prisma/seed.ts`),
+// not when imported by E2E tests.
+if (require.main === module) {
+  seed()
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}

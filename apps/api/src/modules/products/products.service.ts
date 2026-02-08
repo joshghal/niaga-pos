@@ -1,0 +1,594 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CreateProductDto, ProductPriceDto } from './dto/create-product.dto';
+import { UpdateProductDto } from './dto/update-product.dto';
+import { QueryProductDto } from './dto/query-product.dto';
+
+/** Shape returned by paginated queries (mirrors @kompres/shared PaginatedResult). */
+export interface PaginatedResult<T> {
+  data: T[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+@Injectable()
+export class ProductsService {
+  private readonly logger = new Logger(ProductsService.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ====================================================================
+  // findAll — paginated list with search/filter
+  // ====================================================================
+
+  async findAll(query: QueryProductDto): Promise<PaginatedResult<any>> {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const skip = (page - 1) * limit;
+
+    // Build where clause
+    const where: Prisma.ProductWhereInput = {};
+
+    // Search by name or code (case-insensitive)
+    if (query.search) {
+      where.OR = [
+        { name: { contains: query.search, mode: 'insensitive' } },
+        { code: { contains: query.search, mode: 'insensitive' } },
+        { barcode: { contains: query.search, mode: 'insensitive' } },
+      ];
+    }
+
+    // Filter by category
+    if (query.categoryId !== undefined) {
+      where.categoryId = query.categoryId;
+    }
+
+    // Filter by active status
+    if (query.isActive !== undefined) {
+      where.isActive = query.isActive;
+    }
+
+    // Build orderBy
+    const sortBy = query.sortBy ?? 'name';
+    const sortOrder = query.sortOrder ?? 'asc';
+    const orderBy: Prisma.ProductOrderByWithRelationInput = {
+      [sortBy]: sortOrder,
+    };
+
+    const [data, total] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        orderBy,
+        skip,
+        take: limit,
+        include: {
+          category: { select: { id: true, code: true, name: true } },
+          prices: {
+            orderBy: { priceLevel: 'asc' },
+          },
+        },
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  // ====================================================================
+  // findOne — single product with prices, aliases, FIFO batches
+  // ====================================================================
+
+  async findOne(id: string) {
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+      include: {
+        category: { select: { id: true, code: true, name: true } },
+        prices: { orderBy: { priceLevel: 'asc' } },
+        aliases: true,
+      },
+    });
+
+    if (!product) {
+      throw new NotFoundException(`Barang dengan ID ${id} tidak ditemukan`);
+    }
+
+    return product;
+  }
+
+  // ====================================================================
+  // findByBarcode — lookup by barcode OR alias_code
+  // ====================================================================
+
+  async findByBarcode(barcode: string) {
+    // 1. Try direct barcode match on products table
+    let product = await this.prisma.product.findFirst({
+      where: {
+        barcode,
+        isActive: true,
+      },
+      include: {
+        category: { select: { id: true, code: true, name: true } },
+        prices: { orderBy: { priceLevel: 'asc' } },
+        aliases: true,
+      },
+    });
+
+    if (product) {
+      return product;
+    }
+
+    // 2. Try alias lookup
+    const alias = await this.prisma.productAlias.findUnique({
+      where: { aliasCode: barcode },
+      include: {
+        product: {
+          include: {
+            category: { select: { id: true, code: true, name: true } },
+            prices: { orderBy: { priceLevel: 'asc' } },
+            aliases: true,
+          },
+        },
+      },
+    });
+
+    if (alias && alias.product.isActive) {
+      return alias.product;
+    }
+
+    // 3. Try code match as last resort
+    product = await this.prisma.product.findFirst({
+      where: {
+        code: barcode,
+        isActive: true,
+      },
+      include: {
+        category: { select: { id: true, code: true, name: true } },
+        prices: { orderBy: { priceLevel: 'asc' } },
+        aliases: true,
+      },
+    });
+
+    if (product) {
+      return product;
+    }
+
+    throw new NotFoundException(
+      `Barang dengan barcode/kode "${barcode}" tidak ditemukan`,
+    );
+  }
+
+  // ====================================================================
+  // getFifoBatches — FIFO queue for a product (purchase_details where remaining > 0)
+  // ====================================================================
+
+  async getFifoBatches(productId: string) {
+    // Verify product exists
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, code: true, name: true },
+    });
+
+    if (!product) {
+      throw new NotFoundException(
+        `Barang dengan ID ${productId} tidak ditemukan`,
+      );
+    }
+
+    const batches = await this.prisma.purchaseDetail.findMany({
+      where: {
+        productId,
+        remaining: { gt: 0 },
+      },
+      orderBy: [
+        { purchaseDate: 'asc' },
+        { purchaseTime: 'asc' },
+      ],
+      select: {
+        id: true,
+        purchasePrice: true,
+        quantity: true,
+        remaining: true,
+        discount1: true,
+        discount2: true,
+        discount3: true,
+        discount4: true,
+        taxPct: true,
+        purchaseDate: true,
+        purchaseTime: true,
+        origin: true,
+        purchaseHeader: {
+          select: {
+            invoiceNumber: true,
+            supplier: {
+              select: { code: true, name: true },
+            },
+          },
+        },
+      },
+    });
+
+    return {
+      product,
+      batches,
+      totalRemaining: batches.reduce(
+        (sum, b) => sum + Number(b.remaining),
+        0,
+      ),
+    };
+  }
+
+  // ====================================================================
+  // create — create product + optional prices in a transaction
+  // ====================================================================
+
+  async create(dto: CreateProductDto) {
+    // Check for duplicate code
+    const existing = await this.prisma.product.findUnique({
+      where: { code: dto.code },
+    });
+
+    if (existing) {
+      throw new ConflictException(
+        `Kode barang "${dto.code}" sudah digunakan`,
+      );
+    }
+
+    // Check for duplicate barcode if provided
+    if (dto.barcode) {
+      const barcodeExists = await this.prisma.product.findFirst({
+        where: { barcode: dto.barcode },
+      });
+
+      if (barcodeExists) {
+        throw new ConflictException(
+          `Barcode "${dto.barcode}" sudah digunakan oleh barang ${barcodeExists.code}`,
+        );
+      }
+    }
+
+    // Validate category exists if provided
+    if (dto.categoryId !== undefined) {
+      const category = await this.prisma.category.findUnique({
+        where: { id: dto.categoryId },
+      });
+
+      if (!category) {
+        throw new BadRequestException(
+          `Kategori dengan ID ${dto.categoryId} tidak ditemukan`,
+        );
+      }
+    }
+
+    const { prices, ...productData } = dto;
+
+    return this.prisma.$transaction(async (tx) => {
+      const product = await tx.product.create({
+        data: {
+          code: productData.code,
+          name: productData.name,
+          unit: productData.unit,
+          barcode: productData.barcode,
+          description: productData.description,
+          categoryId: productData.categoryId,
+          productGroup: productData.productGroup,
+          purchasePrice: productData.purchasePrice ?? 0,
+          costPrice: productData.costPrice ?? 0,
+          margin: productData.margin ?? 0,
+          stockActual: productData.stockActual ?? 0,
+          minSellQty: productData.minSellQty ?? 0,
+          minStock: productData.minStock ?? 0,
+          maxStock: productData.maxStock ?? 0,
+          taxRate: productData.taxRate ?? 0,
+          cubication: productData.cubication ?? 0,
+          commission: productData.commission ?? 0,
+          serviceFee: productData.serviceFee ?? 0,
+          isService: productData.isService ?? false,
+          parentProductCode: productData.parentProductCode,
+          packQuantity: productData.packQuantity ?? 1,
+          imageUrl: productData.imageUrl,
+        },
+      });
+
+      // Create price levels if provided
+      if (prices && prices.length > 0) {
+        await tx.productPrice.createMany({
+          data: prices.map((p) => ({
+            productId: product.id,
+            priceLevel: p.priceLevel,
+            sellPrice: p.sellPrice,
+          })),
+        });
+      }
+
+      // Return product with prices
+      return tx.product.findUnique({
+        where: { id: product.id },
+        include: {
+          category: { select: { id: true, code: true, name: true } },
+          prices: { orderBy: { priceLevel: 'asc' } },
+          aliases: true,
+        },
+      });
+    });
+  }
+
+  // ====================================================================
+  // update — update product, upsert prices
+  // ====================================================================
+
+  async update(id: string, dto: UpdateProductDto) {
+    const existing = await this.prisma.product.findUnique({
+      where: { id },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Barang dengan ID ${id} tidak ditemukan`);
+    }
+
+    // Check for duplicate code if changing
+    if (dto.code && dto.code !== existing.code) {
+      const codeExists = await this.prisma.product.findUnique({
+        where: { code: dto.code },
+      });
+
+      if (codeExists) {
+        throw new ConflictException(
+          `Kode barang "${dto.code}" sudah digunakan`,
+        );
+      }
+    }
+
+    // Check for duplicate barcode if changing
+    if (dto.barcode && dto.barcode !== existing.barcode) {
+      const barcodeExists = await this.prisma.product.findFirst({
+        where: {
+          barcode: dto.barcode,
+          id: { not: id },
+        },
+      });
+
+      if (barcodeExists) {
+        throw new ConflictException(
+          `Barcode "${dto.barcode}" sudah digunakan oleh barang ${barcodeExists.code}`,
+        );
+      }
+    }
+
+    // Validate category exists if changing
+    if (dto.categoryId !== undefined) {
+      const category = await this.prisma.category.findUnique({
+        where: { id: dto.categoryId },
+      });
+
+      if (!category) {
+        throw new BadRequestException(
+          `Kategori dengan ID ${dto.categoryId} tidak ditemukan`,
+        );
+      }
+    }
+
+    const { prices, ...productData } = dto;
+
+    return this.prisma.$transaction(async (tx) => {
+      // Update product fields
+      await tx.product.update({
+        where: { id },
+        data: {
+          ...(productData.code !== undefined && { code: productData.code }),
+          ...(productData.name !== undefined && { name: productData.name }),
+          ...(productData.unit !== undefined && { unit: productData.unit }),
+          ...(productData.barcode !== undefined && { barcode: productData.barcode }),
+          ...(productData.description !== undefined && { description: productData.description }),
+          ...(productData.categoryId !== undefined && { categoryId: productData.categoryId }),
+          ...(productData.productGroup !== undefined && { productGroup: productData.productGroup }),
+          ...(productData.purchasePrice !== undefined && { purchasePrice: productData.purchasePrice }),
+          ...(productData.costPrice !== undefined && { costPrice: productData.costPrice }),
+          ...(productData.margin !== undefined && { margin: productData.margin }),
+          ...(productData.stockActual !== undefined && { stockActual: productData.stockActual }),
+          ...(productData.minSellQty !== undefined && { minSellQty: productData.minSellQty }),
+          ...(productData.minStock !== undefined && { minStock: productData.minStock }),
+          ...(productData.maxStock !== undefined && { maxStock: productData.maxStock }),
+          ...(productData.taxRate !== undefined && { taxRate: productData.taxRate }),
+          ...(productData.cubication !== undefined && { cubication: productData.cubication }),
+          ...(productData.commission !== undefined && { commission: productData.commission }),
+          ...(productData.serviceFee !== undefined && { serviceFee: productData.serviceFee }),
+          ...(productData.isService !== undefined && { isService: productData.isService }),
+          ...(productData.parentProductCode !== undefined && { parentProductCode: productData.parentProductCode }),
+          ...(productData.packQuantity !== undefined && { packQuantity: productData.packQuantity }),
+          ...(productData.imageUrl !== undefined && { imageUrl: productData.imageUrl }),
+        },
+      });
+
+      // Upsert prices if provided
+      if (prices && prices.length > 0) {
+        for (const p of prices) {
+          await tx.productPrice.upsert({
+            where: {
+              productId_priceLevel: {
+                productId: id,
+                priceLevel: p.priceLevel,
+              },
+            },
+            create: {
+              productId: id,
+              priceLevel: p.priceLevel,
+              sellPrice: p.sellPrice,
+            },
+            update: {
+              sellPrice: p.sellPrice,
+            },
+          });
+        }
+      }
+
+      return tx.product.findUnique({
+        where: { id },
+        include: {
+          category: { select: { id: true, code: true, name: true } },
+          prices: { orderBy: { priceLevel: 'asc' } },
+          aliases: true,
+        },
+      });
+    });
+  }
+
+  // ====================================================================
+  // softDelete — set isActive = false
+  // ====================================================================
+
+  async softDelete(id: string) {
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+    });
+
+    if (!product) {
+      throw new NotFoundException(`Barang dengan ID ${id} tidak ditemukan`);
+    }
+
+    if (!product.isActive) {
+      throw new BadRequestException(
+        `Barang "${product.code}" sudah dinonaktifkan sebelumnya`,
+      );
+    }
+
+    await this.prisma.product.update({
+      where: { id },
+      data: { isActive: false },
+    });
+
+    return {
+      message: `Barang "${product.code} - ${product.name}" berhasil dinonaktifkan`,
+    };
+  }
+
+  // ====================================================================
+  // updatePrices — upsert multiple price levels
+  // ====================================================================
+
+  async updatePrices(productId: string, prices: ProductPriceDto[]) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+    });
+
+    if (!product) {
+      throw new NotFoundException(
+        `Barang dengan ID ${productId} tidak ditemukan`,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      for (const p of prices) {
+        await tx.productPrice.upsert({
+          where: {
+            productId_priceLevel: {
+              productId,
+              priceLevel: p.priceLevel,
+            },
+          },
+          create: {
+            productId,
+            priceLevel: p.priceLevel,
+            sellPrice: p.sellPrice,
+          },
+          update: {
+            sellPrice: p.sellPrice,
+          },
+        });
+      }
+
+      return tx.productPrice.findMany({
+        where: { productId },
+        orderBy: { priceLevel: 'asc' },
+      });
+    });
+  }
+
+  // ====================================================================
+  // addAlias — add a barcode alias for a product
+  // ====================================================================
+
+  async addAlias(productId: string, aliasCode: string) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+    });
+
+    if (!product) {
+      throw new NotFoundException(
+        `Barang dengan ID ${productId} tidak ditemukan`,
+      );
+    }
+
+    // Check alias uniqueness
+    const existingAlias = await this.prisma.productAlias.findUnique({
+      where: { aliasCode },
+      include: { product: { select: { code: true, name: true } } },
+    });
+
+    if (existingAlias) {
+      throw new ConflictException(
+        `Kode alias "${aliasCode}" sudah digunakan oleh barang ${existingAlias.product.code} - ${existingAlias.product.name}`,
+      );
+    }
+
+    // Also check it doesn't collide with an existing product barcode
+    const barcodeProduct = await this.prisma.product.findFirst({
+      where: { barcode: aliasCode },
+    });
+
+    if (barcodeProduct) {
+      throw new ConflictException(
+        `Kode "${aliasCode}" sudah digunakan sebagai barcode barang ${barcodeProduct.code}`,
+      );
+    }
+
+    return this.prisma.productAlias.create({
+      data: {
+        productId,
+        aliasCode,
+      },
+    });
+  }
+
+  // ====================================================================
+  // removeAlias — remove a barcode alias
+  // ====================================================================
+
+  async removeAlias(aliasId: number) {
+    const alias = await this.prisma.productAlias.findUnique({
+      where: { id: aliasId },
+    });
+
+    if (!alias) {
+      throw new NotFoundException(
+        `Alias dengan ID ${aliasId} tidak ditemukan`,
+      );
+    }
+
+    await this.prisma.productAlias.delete({
+      where: { id: aliasId },
+    });
+
+    return {
+      message: `Alias "${alias.aliasCode}" berhasil dihapus`,
+    };
+  }
+}
