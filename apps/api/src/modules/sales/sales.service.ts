@@ -12,6 +12,7 @@ import { FinanceService } from '../finance/finance.service';
 import { SettingsService } from '../settings/settings.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { PackagingService } from '../products/packaging.service';
+import { PriceResolverService } from '../products/price-resolver.service';
 import { CreateSaleDto } from './dto/create-sale.dto';
 import { QuerySaleDto } from './dto/query-sale.dto';
 import { recalculateCustomerAr } from '../../common/helpers/balance-recalculation.helper';
@@ -37,6 +38,7 @@ export class SalesService {
     private readonly settingsService: SettingsService,
     private readonly loyaltyService: LoyaltyService,
     private readonly packagingService: PackagingService,
+    private readonly priceResolverService: PriceResolverService,
   ) {}
 
   // ====================================================================
@@ -132,7 +134,7 @@ export class SalesService {
       // DEV-SALE-05: Reject kredit when DP >= estimated total
       let estimatedTotal = new Decimal(0);
       for (const item of dto.items) {
-        let lineTotal = new Decimal(item.sellPrice).mul(
+        let lineTotal = new Decimal(item.sellPrice ?? 0).mul(
           new Decimal(item.quantity),
         );
         // DEV-CUST-03: Apply customer defaultDiscount in estimate too
@@ -178,13 +180,61 @@ export class SalesService {
         // Generate invoice number
         const invoiceNumber = await this.generateInvoiceNumber(tx, saleDate);
 
+        // B1/B2/B3: Price resolution before FIFO loop
+        const customerPriceType = customer?.priceType ?? 1;
+        const groupPricingEnabled = await this.settingsService.getTypedValue<boolean>(
+          'group_pricing_enabled', false,
+        );
+
+        // Build price overrides map
+        const priceOverrides = new Map<string, { price: Decimal; priceLevel: number }>();
+
+        if (groupPricingEnabled) {
+          // Load product groups for group pricing — only for items without explicit sellPrice
+          const itemsWithoutPrice = dto.items.filter((i) => !i.sellPrice || i.sellPrice === 0);
+          if (itemsWithoutPrice.length > 0) {
+            const productsWithGroup = await tx.product.findMany({
+              where: { id: { in: productIds } },
+              select: { id: true, productGroup: true },
+            });
+            const groupMap = new Map(productsWithGroup.map((p) => [p.id, p.productGroup]));
+
+            const itemsForGrouping = itemsWithoutPrice.map((i) => ({
+              productId: i.productId,
+              quantity: i.quantity,
+              productGroup: groupMap.get(i.productId) ?? null,
+            }));
+
+            const groupResults = await this.priceResolverService.resolveGroupPricing(
+              tx, itemsForGrouping, customerPriceType,
+            );
+            for (const [pid, resolved] of groupResults) {
+              priceOverrides.set(pid, resolved);
+            }
+          }
+        }
+
+        // Resolve prices for items without explicit sellPrice (not in group pricing)
+        for (const item of dto.items) {
+          if (!priceOverrides.has(item.productId) && (!item.sellPrice || item.sellPrice === 0)) {
+            const resolved = await this.priceResolverService.resolvePrice(
+              tx, item.productId, customerPriceType, item.quantity,
+            );
+            if (resolved.price.gt(0)) {
+              priceOverrides.set(item.productId, resolved);
+            }
+          }
+        }
+
         // Process each item through FIFO
         let subtotal = new Decimal(0);
         const allSaleDetails: any[] = [];
 
         for (const item of dto.items) {
           const qty = new Decimal(item.quantity);
-          const sellPrice = new Decimal(item.sellPrice);
+          // B1: Use resolved price if available, fallback to DTO sellPrice
+          const resolvedPrice = priceOverrides.get(item.productId);
+          const sellPrice = resolvedPrice ? resolvedPrice.price : new Decimal(item.sellPrice ?? 0);
           // DEV-CUST-03: Use customer defaultDiscount when item has no explicit discount
           const itemDiscount = new Decimal(item.discountPct ?? 0);
           const discountPct = itemDiscount.gt(0)
@@ -430,7 +480,9 @@ export class SalesService {
         if (dto.customerId) {
           const detailTotals: Array<{ productId: string; total: number; quantity: number }> = [];
           for (const item of dto.items) {
-            let lineTotal = new Decimal(item.sellPrice).mul(new Decimal(item.quantity));
+            const loyaltyResolvedPrice = priceOverrides.get(item.productId);
+            const loyaltySellPrice = loyaltyResolvedPrice ? loyaltyResolvedPrice.price : new Decimal(item.sellPrice ?? 0);
+            let lineTotal = loyaltySellPrice.mul(new Decimal(item.quantity));
             // DEV-CUST-03: Apply customer defaultDiscount in loyalty calculation too
             const effDiscLoyalty = (item.discountPct && item.discountPct > 0)
               ? new Decimal(item.discountPct)

@@ -7898,4 +7898,127 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(cashAfter.body.meta.total).toBe(cashCountBefore);
     });
   });
+
+  // ====================================================================
+  // PHASE 4.7 Batch 5 — Pricing Engine (B1 + B2 + B3)
+  // ====================================================================
+  describe('Phase 4.7 Batch 5 — Pricing Engine', () => {
+    let b5PriceProdId: string;
+    let b5PriceCustL2Id: string;
+
+    it('#B5P-setup create product with multiple price levels + customer', async () => {
+      // Create product with 3 price levels + breakpoints
+      const prodRes = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: 'B5P-PROD-001',
+          name: 'Price Test Product',
+          unit: 'PCS',
+          prices: [
+            { priceLevel: 1, sellPrice: 10000, minQuantity: 0 },
+            { priceLevel: 2, sellPrice: 9000, minQuantity: 0 },
+            { priceLevel: 3, sellPrice: 8000, minQuantity: 50 },
+          ],
+        })
+        .expect(201);
+      b5PriceProdId = prodRes.body.data.id;
+
+      // Stock the product
+      await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-B5P-001',
+          purchaseDate: '2026-02-09',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: b5PriceProdId, purchasePrice: 5000, quantity: 200 }],
+        })
+        .expect(201);
+
+      // Create customer with priceType=2
+      const custRes = await request(app.getHttpServer())
+        .post('/api/customers')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ code: 'C-B5P-L2', name: 'Level 2 Customer', priceType: 2, creditLimit: 500000 })
+        .expect(201);
+      b5PriceCustL2Id = custRes.body.data.id;
+    });
+
+    it('#B5P-01 sale without sellPrice uses customer price level', async () => {
+      // Customer priceType=2 → should get priceLevel 2 = 9000
+      const res = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-09',
+          paymentType: 'tunai',
+          customerId: b5PriceCustL2Id,
+          items: [{ productId: b5PriceProdId, quantity: 5 }],
+        })
+        .expect(201);
+
+      // total = 9000 × 5 = 45000
+      expect(Number(res.body.data.total)).toBe(45000);
+    });
+
+    it('#B5P-02 explicit sellPrice overrides price level resolution', async () => {
+      // Even though customer is priceType=2 (9000), explicit 7500 should be used
+      const res = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-09',
+          paymentType: 'tunai',
+          customerId: b5PriceCustL2Id,
+          items: [{ productId: b5PriceProdId, sellPrice: 7500, quantity: 4 }],
+        })
+        .expect(201);
+
+      // total = 7500 × 4 = 30000
+      expect(Number(res.body.data.total)).toBe(30000);
+    });
+
+    it('#B5P-03 quantity breakpoint overrides customer level', async () => {
+      // priceLevel 3 has minQuantity=50, sellPrice=8000
+      // Customer priceType=2 → base=9000, but qty=60 triggers breakpoint → 8000
+      const res = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-09',
+          paymentType: 'tunai',
+          customerId: b5PriceCustL2Id,
+          items: [{ productId: b5PriceProdId, quantity: 60 }],
+        })
+        .expect(201);
+
+      // total = 8000 × 60 = 480000
+      expect(Number(res.body.data.total)).toBe(480000);
+    });
+
+    it('#B5P-04 priceLevel 1 used when customer level not found', async () => {
+      // Create customer with priceType=5 (no priceLevel 5 exists)
+      const custRes = await request(app.getHttpServer())
+        .post('/api/customers')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ code: 'C-B5P-L5', name: 'Level 5 Customer', priceType: 5, creditLimit: 500000 })
+        .expect(201);
+
+      const res = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-09',
+          paymentType: 'tunai',
+          customerId: custRes.body.data.id,
+          items: [{ productId: b5PriceProdId, quantity: 3 }],
+        })
+        .expect(201);
+
+      // Falls back to priceLevel 1 = 10000, total = 10000 × 3 = 30000
+      expect(Number(res.body.data.total)).toBe(30000);
+    });
+  });
 });

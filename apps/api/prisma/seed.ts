@@ -532,6 +532,15 @@ export async function seed() {
       }),
       tx.setting.create({
         data: {
+          key: 'group_pricing_enabled',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'Aktifkan harga grup (VB6: bGrpPrice)',
+        },
+      }),
+      tx.setting.create({
+        data: {
           key: 'prefix_purchase_invoice',
           value: 'PB',
           category: 'invoicing',

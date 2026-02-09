@@ -326,6 +326,7 @@ export class ProductsService {
             productId: product.id,
             priceLevel: p.priceLevel,
             sellPrice: p.sellPrice,
+            minQuantity: p.minQuantity ?? 0,
           })),
         });
       }
@@ -444,9 +445,11 @@ export class ProductsService {
               productId: id,
               priceLevel: p.priceLevel,
               sellPrice: p.sellPrice,
+              minQuantity: p.minQuantity ?? 0,
             },
             update: {
               sellPrice: p.sellPrice,
+              minQuantity: p.minQuantity ?? 0,
             },
           });
         }
@@ -520,9 +523,11 @@ export class ProductsService {
             productId,
             priceLevel: p.priceLevel,
             sellPrice: p.sellPrice,
+            minQuantity: p.minQuantity ?? 0,
           },
           update: {
             sellPrice: p.sellPrice,
+            minQuantity: p.minQuantity ?? 0,
           },
         });
       }

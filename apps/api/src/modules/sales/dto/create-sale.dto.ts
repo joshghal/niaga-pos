@@ -20,9 +20,10 @@ export class SaleItemDto {
   @IsNotEmpty({ message: 'ID produk tidak boleh kosong' })
   productId!: string;
 
+  @IsOptional()
   @IsNumber({}, { message: 'Harga jual harus berupa angka' })
   @Min(0)
-  sellPrice!: number;
+  sellPrice?: number;
 
   @IsNumber({}, { message: 'Jumlah harus berupa angka' })
   @Min(0.0001, { message: 'Jumlah harus lebih dari 0' })
