@@ -8,11 +8,23 @@ import {
   IsBoolean,
   ValidateNested,
   Min,
+  Max,
   MaxLength,
   IsDateString,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PurchaseType } from '@prisma/client';
+
+export class PurchaseDetailPriceDto {
+  @IsNumber()
+  @Min(1)
+  @Max(5)
+  priceLevel!: number;
+
+  @IsNumber()
+  @Min(0)
+  sellPrice!: number;
+}
 
 export class PurchaseDetailDto {
   @IsString()
@@ -56,13 +68,19 @@ export class PurchaseDetailDto {
   @IsNumber()
   @Min(0)
   sellPrice?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PurchaseDetailPriceDto)
+  sellPrices?: PurchaseDetailPriceDto[];
 }
 
 export class CreatePurchaseDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Nomor faktur tidak boleh kosong' })
   @MaxLength(50)
-  invoiceNumber!: string;
+  invoiceNumber?: string;
 
   @IsDateString({}, { message: 'Tanggal pembelian harus berupa tanggal valid' })
   purchaseDate!: string;
@@ -108,6 +126,10 @@ export class CreatePurchaseDto {
   @IsOptional()
   @IsBoolean()
   createKasEntry?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isValidation?: boolean;
 
   @IsArray({ message: 'Detail pembelian harus berupa array' })
   @ValidateNested({ each: true })

@@ -8,6 +8,7 @@ import {
   IsDateString,
   MaxLength,
   Min,
+  Max,
 } from 'class-validator';
 
 /**
@@ -90,6 +91,7 @@ export class CreateCustomerDto {
   @IsOptional()
   @IsNumber({}, { message: 'Diskon default harus berupa angka' })
   @Min(0, { message: 'Diskon default tidak boleh negatif' })
+  @Max(100, { message: 'Diskon default tidak boleh lebih dari 100%' })
   defaultDiscount?: number;
 
   @IsOptional()

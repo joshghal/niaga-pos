@@ -1,8 +1,10 @@
 {
   "moduleFileExtensions": ["js", "json", "ts"],
   "rootDir": "..",
-  "testEnvironment": "node",
-  "testRegex": ".e2e-spec.ts$",
+  "testEnvironment": "./test/helpers/shared-env.js",
+  "testSequencer": "./test/helpers/alphabetical-sequencer.js",
+  "testRegex": "test/\\d{2}-.*\\.e2e-spec\\.ts$",
+  "testTimeout": 30000,
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   },

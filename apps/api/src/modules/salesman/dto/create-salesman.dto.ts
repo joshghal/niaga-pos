@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsNumber, MaxLength, Min } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsNumber, MaxLength, Min, Max } from 'class-validator';
 
 /**
  * DTO for creating a new salesman.
@@ -18,5 +18,6 @@ export class CreateSalesmanDto {
   @IsOptional()
   @IsNumber({}, { message: 'commissionRate harus berupa angka' })
   @Min(0, { message: 'commissionRate tidak boleh negatif' })
+  @Max(100, { message: 'commissionRate tidak boleh lebih dari 100%' })
   commissionRate?: number;
 }

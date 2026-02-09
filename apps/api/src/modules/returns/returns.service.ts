@@ -42,6 +42,14 @@ export class ReturnsService {
   // ====================================================================
 
   async createSaleReturn(dto: CreateSaleReturnDto, operator: string) {
+    // RET-03: Date validation — VB6: FrmReturPenjualan.frm:922-946
+    const returnDate = new Date(dto.returnDate);
+    const today = new Date();
+    today.setHours(23, 59, 59, 999);
+    if (returnDate > today) {
+      throw new BadRequestException('Tanggal retur tidak boleh lebih dari hari ini');
+    }
+
     // Fix 13: Non-invoice sale return mode — VB6: FrmReturPenjualan.frm lines 1355-1575
     if (!dto.saleHeaderId) {
       return this.createNonInvoiceSaleReturn(dto, operator);
@@ -68,6 +76,13 @@ export class ReturnsService {
     if (sale.invoiceCancellations.length > 0) {
       throw new BadRequestException(
         'Faktur sudah dibatalkan, tidak bisa diretur',
+      );
+    }
+
+    // RET-03: Return date must not be before sale date
+    if (returnDate < new Date(sale.saleDate)) {
+      throw new BadRequestException(
+        'Tanggal retur tidak boleh lebih kecil dari tanggal faktur penjualan',
       );
     }
 
@@ -554,6 +569,14 @@ export class ReturnsService {
     dto: CreatePurchaseReturnDto,
     operator: string,
   ) {
+    // RET-04: Date validation — VB6: FrmReturPembelian.frm
+    const purchReturnDate = new Date(dto.returnDate);
+    const todayPr = new Date();
+    todayPr.setHours(23, 59, 59, 999);
+    if (purchReturnDate > todayPr) {
+      throw new BadRequestException('Tanggal retur tidak boleh lebih dari hari ini');
+    }
+
     // D1: Non-invoice purchase return
     if (!dto.purchaseHeaderId) {
       // Must have supplierId for non-invoice returns
@@ -720,11 +743,21 @@ export class ReturnsService {
       );
     }
 
+    // RET-04: Return date must not be before purchase date
+    if (purchReturnDate < new Date(purchase.purchaseDate)) {
+      throw new BadRequestException(
+        'Tanggal retur tidak boleh lebih kecil dari tanggal faktur pembelian',
+      );
+    }
+
     if (purchase.details.length === 0) {
       throw new BadRequestException(
         `Produk dengan ID ${dto.productId} tidak ada dalam faktur pembelian ini`,
       );
     }
+
+    // RET-09: Skipped — isValidated field is dual-purpose (FIFO availability vs supervisor approval)
+    // VB6 FrmReturPembelian.frm:768-775 check deferred until field separation in Phase 5
 
     // Calculate total purchased for this product
     const totalPurchased = purchase.details.reduce(

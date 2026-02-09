@@ -32,6 +32,7 @@ apps/api/src/generated/
 
 # Testing
 coverage/
+.test-state.json
 
 # Docker
 docker-data/

@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -199,6 +200,16 @@ export class SalesmanService {
 
     if (!existing) {
       throw new NotFoundException(`Salesman dengan ID ${id} tidak ditemukan`);
+    }
+
+    // SALES-03: Block deletion if salesman has sale history (VB6: FrmSalesman.frm:1429-1435)
+    const saleCount = await this.prisma.saleHeader.count({
+      where: { salesmanId: id },
+    });
+    if (saleCount > 0) {
+      throw new ConflictException(
+        'Tidak dapat menghapus salesman dengan riwayat penjualan',
+      );
     }
 
     const salesman = await this.prisma.salesman.update({

@@ -179,7 +179,7 @@ export class CustomersService {
 
     // DEV-CUST-05: Block changing the code of UMUM customer
     // VB6 ref: FrmPelanggan.frm:1324-1330
-    if (existing.code === 'UMUM' && dto.code && dto.code !== 'UMUM') {
+    if (existing.code === '0000' && dto.code && dto.code !== '0000') {
       throw new BadRequestException(
         'Kode pelanggan UMUM tidak dapat diubah',
       );
@@ -230,7 +230,7 @@ export class CustomersService {
 
     // DEV-CUST-05: Block deletion of UMUM customer
     // VB6 ref: FrmPelanggan.frm:1324-1330
-    if (customer.code === 'UMUM') {
+    if (customer.code === '0000') {
       throw new BadRequestException(
         'Pelanggan UMUM tidak dapat dihapus',
       );

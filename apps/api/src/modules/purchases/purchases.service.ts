@@ -10,6 +10,7 @@ import Decimal from 'decimal.js';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FinanceService } from '../finance/finance.service';
 import { PackagingService } from '../products/packaging.service';
+import { SettingsService } from '../settings/settings.service';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
 import { QueryPurchaseDto } from './dto/query-purchase.dto';
 import { recalculateSupplierAp } from '../../common/helpers/balance-recalculation.helper';
@@ -33,6 +34,7 @@ export class PurchasesService {
     private readonly prisma: PrismaService,
     private readonly financeService: FinanceService,
     private readonly packagingService: PackagingService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   // ====================================================================
@@ -40,15 +42,25 @@ export class PurchasesService {
   // ====================================================================
 
   async create(dto: CreatePurchaseDto, operator: string) {
-    // Check for duplicate invoice number
-    const existing = await this.prisma.purchaseHeader.findUnique({
-      where: { invoiceNumber: dto.invoiceNumber },
-    });
-
-    if (existing) {
-      throw new ConflictException(
-        `Nomor faktur "${dto.invoiceNumber}" sudah digunakan`,
+    // DEV-PUR-15: "NV-" prefix reserved for validation purchases (VB6: FrmPembelian.frm:2928-2933)
+    if (dto.invoiceNumber?.toUpperCase().startsWith('NV') && !dto.isValidation) {
+      throw new BadRequestException(
+        'Prefix "NV" hanya untuk faktur validasi',
       );
+    }
+
+    // DEV-PUR-10: Auto-generate invoice number if not provided
+    if (dto.invoiceNumber) {
+      // Check for duplicate invoice number
+      const existing = await this.prisma.purchaseHeader.findUnique({
+        where: { invoiceNumber: dto.invoiceNumber },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          `Nomor faktur "${dto.invoiceNumber}" sudah digunakan`,
+        );
+      }
     }
 
     // Validate supplier exists
@@ -211,6 +223,11 @@ export class PurchasesService {
         },
       });
 
+      // PUR-21: Delete associated kas entries (VB6: HpsFaktur → HapusData "Kas")
+      await tx.cashTransaction.deleteMany({
+        where: { referenceType: 'purchase', referenceId: id },
+      });
+
       // Delete all details (cascade via DB or manual)
       await tx.purchaseDetail.deleteMany({
         where: { purchaseHeaderId: id },
@@ -264,6 +281,12 @@ export class PurchasesService {
     const purchaseDate = new Date(dto.purchaseDate);
     const purchaseTime = new Date();
     const downPayment = new Decimal(dto.downPayment ?? 0);
+
+    // DEV-PUR-10: Auto-generate invoice number if not provided
+    let invoiceNumber = dto.invoiceNumber;
+    if (!invoiceNumber) {
+      invoiceNumber = await this.generatePurchaseInvoiceNumber(tx, purchaseDate);
+    }
 
     // ----------------------------------------------------------------
     // Fix 1: No header-level tax or discount (VB6 FrmPembelian line 2843)
@@ -321,7 +344,7 @@ export class PurchasesService {
     // Create purchase header (taxRate and discount stored as 0 per VB6)
     const header = await tx.purchaseHeader.create({
       data: {
-        invoiceNumber: dto.invoiceNumber,
+        invoiceNumber: invoiceNumber!,
         purchaseDate,
         supplierId: dto.supplierId,
         purchaseType: dto.purchaseType,
@@ -338,6 +361,7 @@ export class PurchasesService {
     });
 
     // Create purchase details (FIFO queue entries: remaining = quantity)
+    const isValidation = dto.isValidation === true;
     for (const detail of dto.details) {
       await tx.purchaseDetail.create({
         data: {
@@ -354,12 +378,14 @@ export class PurchasesService {
           originTaxPct: detail.taxPct ?? 0,
           purchaseDate,
           purchaseTime,
+          isValidated: isValidation,
         },
       });
 
       // ----------------------------------------------------------------
       // Fix 3: Stock update — use SUM(remaining) from FIFO, not increment
       // VB6 FrmPembelian.frm lines 2749-2762
+      // DEV-PUR-18: Validation purchases skip stock update (VB6: Check2=1 path)
       // ----------------------------------------------------------------
       // Update purchasePrice to latest
       await tx.product.update({
@@ -369,19 +395,23 @@ export class PurchasesService {
         },
       });
 
-      // Recalculate stock from FIFO sums
-      const stockSum = await tx.purchaseDetail.aggregate({
-        where: { productId: detail.productId, remaining: { gt: 0 } },
-        _sum: { remaining: true },
-      });
-      const fifoStock = new Decimal(stockSum._sum.remaining?.toString() ?? '0');
+      // DEV-PUR-18: Only update stock for non-validation purchases
+      // VB6: validation batches (isValidated=true) are excluded from stock count
+      if (!isValidation) {
+        // Recalculate stock from FIFO sums (only non-validated batches)
+        const stockSum = await tx.purchaseDetail.aggregate({
+          where: { productId: detail.productId, remaining: { gt: 0 }, isValidated: false },
+          _sum: { remaining: true },
+        });
+        const fifoStock = new Decimal(stockSum._sum.remaining?.toString() ?? '0');
 
-      await tx.product.update({
-        where: { id: detail.productId },
-        data: {
-          stockActual: fifoStock.toDecimalPlaces(4).toNumber(),
-        },
-      });
+        await tx.product.update({
+          where: { id: detail.productId },
+          data: {
+            stockActual: fifoStock.toDecimalPlaces(4).toNumber(),
+          },
+        });
+      }
 
       // DEV-PUR-03: ModalRata2 — FIFO-sum cost price — VB6: FrmPembelian.frm:2742
       // SUM(remaining * netCost) / SUM(remaining) where netCost includes discounts + tax
@@ -450,6 +480,26 @@ export class PurchasesService {
         }
       }
 
+      // DEV-PUR-11: Update price levels 2-5 when sellPrices array provided
+      if (detail.sellPrices?.length) {
+        for (const sp of detail.sellPrices) {
+          await tx.productPrice.upsert({
+            where: {
+              productId_priceLevel: {
+                productId: detail.productId,
+                priceLevel: sp.priceLevel,
+              },
+            },
+            update: { sellPrice: sp.sellPrice },
+            create: {
+              productId: detail.productId,
+              priceLevel: sp.priceLevel,
+              sellPrice: sp.sellPrice,
+            },
+          });
+        }
+      }
+
       // B6: Packaging margin cascade — walk UP parentProductCode chain
       // VB6: each parent level gets costPrice = child / packQty, margin = child margin × 1.5
       let cascadeProductId = detail.productId;
@@ -466,14 +516,18 @@ export class PurchasesService {
 
         const parentProduct2 = await tx.product.findFirst({
           where: { code: cascadeProduct.parentProductCode, isActive: true },
-          select: { id: true, code: true },
+          select: { id: true, code: true, margin: true },
         });
         if (!parentProduct2) break;
 
         const parentCostPrice = cascadeCostPrice.div(
           new Decimal(cascadeProduct.packQuantity?.toString() ?? '1'),
         ).toDecimalPlaces(2);
-        const parentMargin = cascadeMargin.mul(1.5).toDecimalPlaces(2);
+        // PUR-29: Preserve existing non-zero margin (VB6: don't overwrite manual margin)
+        const existingMargin = new Decimal(parentProduct2.margin?.toString() ?? '0');
+        const parentMargin = existingMargin.gt(0)
+          ? existingMargin
+          : cascadeMargin.mul(1.5).toDecimalPlaces(2);
 
         await tx.product.update({
           where: { id: parentProduct2.id },
@@ -557,7 +611,20 @@ export class PurchasesService {
         date: purchaseDate,
         direction: 'keluar',
         amount: total.toDecimalPlaces(2).toNumber(),
-        description: `Pembelian tunai ${dto.invoiceNumber}`,
+        description: `Pembelian tunai ${invoiceNumber}`,
+        operator,
+        referenceType: 'purchase',
+        referenceId: header.id,
+      });
+    }
+
+    // DEV-PUR-12: Kas keluar for kredit DP — VB6: FrmPembelian Check1 checkbox
+    if (dto.purchaseType === 'kredit' && downPayment.gt(0) && dto.createKasEntry === true) {
+      await this.financeService.createCashEntryInTx(tx, {
+        date: purchaseDate,
+        direction: 'keluar',
+        amount: downPayment.toDecimalPlaces(2).toNumber(),
+        description: `Uang muka pembelian ${invoiceNumber}`,
         operator,
         referenceType: 'purchase',
         referenceId: header.id,
@@ -565,7 +632,7 @@ export class PurchasesService {
     }
 
     this.logger.log(
-      `Pembelian ${dto.invoiceNumber} berhasil dibuat oleh ${operator} — total: ${total.toDecimalPlaces(2)}`,
+      `Pembelian ${invoiceNumber} berhasil dibuat oleh ${operator} — total: ${total.toDecimalPlaces(2)}`,
     );
 
     // Return the created purchase with details
@@ -713,6 +780,33 @@ export class PurchasesService {
   // validateDetail — mark a purchase detail as validated (DEV-PUR-09)
   // VB6: supervisor confirmation before inventory is permanently affected
   // ====================================================================
+
+  // ====================================================================
+  // DEV-PUR-10: generatePurchaseInvoiceNumber — PB-YYMMDDNNNN
+  // ====================================================================
+
+  private async generatePurchaseInvoiceNumber(
+    tx: any,
+    purchaseDate: Date,
+  ): Promise<string> {
+    const dateStr = purchaseDate.toISOString().slice(2, 10).replace(/-/g, '');
+    const prefixSetting = await this.settingsService.getValue('prefix_purchase_invoice', 'NB');
+    const prefix = `${prefixSetting}-${dateStr}`;
+
+    const lastPurchase = await tx.purchaseHeader.findFirst({
+      where: { invoiceNumber: { startsWith: prefix } },
+      orderBy: { invoiceNumber: 'desc' },
+      select: { invoiceNumber: true },
+    });
+
+    let seq = 1;
+    if (lastPurchase) {
+      const lastSeq = parseInt(lastPurchase.invoiceNumber.slice(-4) || '0', 10);
+      seq = lastSeq + 1;
+    }
+
+    return `${prefix}${seq.toString().padStart(4, '0')}`;
+  }
 
   async validateDetail(purchaseId: string, detailId: string) {
     // Verify the purchase exists

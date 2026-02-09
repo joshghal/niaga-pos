@@ -1132,16 +1132,18 @@ User dropdown → checkbox matrix per menu item → saves to Menu table.
 | Phase 4: Payments & Finance | **COMPLETE** | AR/AP, Giro, Cash, Loyalty — 3 modules + 8 integration tests |
 | Phase 4.5: Business Logic Alignment | **COMPLETE** | 19 VB6 mismatches fixed + 21 new tests |
 | Phase 4.6: Deviation Fixes (TDD) | **COMPLETE** | 27 deviations fixed + 47 new tests — 92.7% VB6 alignment |
+| Phase 4.7: Full VB6 Alignment (TDD) | **COMPLETE** | 17 changes across 8 batches + 23 new tests |
+| Phase 4.8: Remaining Deviation Fixes (TDD) | **COMPLETE** | 5 deviations fixed + 13 new tests — 315 total E2E |
 | Phase 5: Frontend - Core | NOT STARTED | Layout, POS Terminal, Purchases, PDF |
 | Phase 6: Frontend - Data | NOT STARTED | Master Data, Returns, Payments, Reports |
 | Phase 7: Settings & Admin | NOT STARTED | Config, Users, Access Rights |
 | Phase 8: Dashboard | NOT STARTED | Real-time widgets (web-only) |
 
 ### Backend Summary (as of 2026-02-09)
-- **279/279 E2E tests passing** across all modules
-- **76/82 deviations resolved** (92.7% VB6 alignment)
+- **315/315 E2E tests passing** across all modules (Phase 2-4.8)
+- **81/87 deviations resolved** (~93% VB6 alignment)
 - **6 remaining:** 2 intentional improvements + 4 low-impact acceptable differences
-- See `DEVIATION_AUDIT_REPORT.md` for full details
+- Phase 4.8 fixes: purchase auto-numbering, price levels 2-5, kredit DP kas, batch settlement records, AP kas opt-in
 
 ---
 

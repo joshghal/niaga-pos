@@ -60,6 +60,7 @@ export class PaymentsService {
         id: true,
         invoiceNumber: true,
         total: true,
+        downPayment: true,
         settlement: true,
         customerId: true,
         paymentType: true,
@@ -85,13 +86,14 @@ export class PaymentsService {
       );
     }
 
-    // Calculate total already paid
+    // PAY-03: Calculate total already paid (excluding DP which is tracked separately)
     const totalPaid = sale.receivablePayments.reduce(
       (sum, p) => sum.plus(new Decimal(p.amount)),
       new Decimal(0),
     );
     const invoiceTotal = new Decimal(sale.total);
-    const outstanding = invoiceTotal.minus(totalPaid);
+    const dp = new Decimal(sale.downPayment);
+    const outstanding = invoiceTotal.minus(dp).minus(totalPaid);
     const paymentAmount = new Decimal(dto.amount);
 
     if (paymentAmount.gt(outstanding)) {
@@ -180,9 +182,9 @@ export class PaymentsService {
         });
       }
 
-      // Check if fully paid now
+      // PAY-03: Check if fully paid now (DP + all payments >= total)
       const newTotalPaid = totalPaid.plus(paymentAmount);
-      const isFullyPaid = newTotalPaid.gte(invoiceTotal);
+      const isFullyPaid = dp.plus(newTotalPaid).gte(invoiceTotal);
 
       // VB6: FrmPiutang.frm — Terbayar += payment amount (consistent with giro clearing)
       const saleUpdate: any = {
@@ -361,6 +363,7 @@ export class PaymentsService {
         id: true,
         invoiceNumber: true,
         total: true,
+        downPayment: true,
         settlement: true,
         supplierId: true,
         purchaseType: true,
@@ -380,13 +383,14 @@ export class PaymentsService {
       throw new BadRequestException('Faktur ini sudah lunas');
     }
 
-    // Calculate total already paid
+    // PAY-03: Calculate total already paid (excluding DP which is tracked separately)
     const totalPaid = purchase.payablePayments.reduce(
       (sum, p) => sum.plus(new Decimal(p.amount)),
       new Decimal(0),
     );
     const invoiceTotal = new Decimal(purchase.total);
-    const outstanding = invoiceTotal.minus(totalPaid);
+    const purchaseDp = new Decimal(purchase.downPayment);
+    const outstanding = invoiceTotal.minus(purchaseDp).minus(totalPaid);
     const paymentAmount = new Decimal(dto.amount);
 
     if (paymentAmount.gt(outstanding)) {
@@ -422,9 +426,9 @@ export class PaymentsService {
         },
       });
 
-      // Check if fully paid
+      // PAY-03: Check if fully paid (DP + all payments >= total)
       const newTotalPaid = totalPaid.plus(paymentAmount);
-      const isFullyPaid = newTotalPaid.gte(invoiceTotal);
+      const isFullyPaid = purchaseDp.plus(newTotalPaid).gte(invoiceTotal);
 
       if (isFullyPaid) {
         await tx.purchaseHeader.update({
@@ -436,8 +440,8 @@ export class PaymentsService {
       // A2: SUM-based AP recalculation (VB6 alignment)
       await recalculateSupplierAp(tx, purchase.supplierId);
 
-      // VB6: FrmHutang.frm line 2381 — "Kas" checkbox creates Kas Keluar
-      if (dto.createKasEntry !== false) {
+      // DEV-PAY-23: VB6 FrmHutang.frm line 2381 — "Kas" checkbox opt-in (default: no kas)
+      if (dto.createKasEntry === true) {
         await tx.cashTransaction.create({
           data: {
             transactionDate: new Date(dto.paymentDate),
@@ -1044,8 +1048,7 @@ export class PaymentsService {
       const settledInvoices: any[] = [];
       let totalSettled = new Decimal(0);
 
-      // A5: VB6 alignment — batch settlement does NOT create payment records
-      // VB6: FrmPiutang.frm Lunas_Click() just forces Pelunasan='Lunas' without payment entries
+      // DEV-PAY-22: VB6 FrmPiutang.frm Lunas_Click() — batch settlement creates payment records per invoice
       for (const invoice of invoices) {
         const totalPaid = invoice.receivablePayments.reduce(
           (sum, p) => sum.plus(new Decimal(p.amount)),
@@ -1056,6 +1059,22 @@ export class PaymentsService {
           .minus(new Decimal(invoice.downPayment))
           .minus(totalPaid);
         if (outstanding.lte(0)) continue;
+
+        // Create payment record for each settled invoice (VB6: TambahData "Pembayaran_Penjualan")
+        const receiptNumber = await this.generateReceivableReceiptNumber(
+          tx,
+          new Date(dto.paymentDate),
+        );
+        await tx.receivablePayment.create({
+          data: {
+            receiptNumber,
+            saleHeaderId: invoice.id,
+            paymentDate: new Date(dto.paymentDate),
+            amount: outstanding.toNumber(),
+            paymentMethod: 'batch_settlement',
+            operator: 'system',
+          },
+        });
 
         // Force settle to lunas + update totalPaid
         await tx.saleHeader.update({
@@ -1071,6 +1090,7 @@ export class PaymentsService {
           invoiceNumber: invoice.invoiceNumber,
           invoiceTotal: Number(invoice.total),
           amountSettled: outstanding.toNumber(),
+          receiptNumber,
         });
 
         totalSettled = totalSettled.plus(outstanding);

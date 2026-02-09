@@ -236,6 +236,16 @@ export class SuppliersService {
       throw new NotFoundException('Supplier tidak ditemukan');
     }
 
+    // SUP-05: Block deletion if supplier has purchase history (VB6: FrmSupplier delete check)
+    const purchaseCount = await this.prisma.purchaseHeader.count({
+      where: { supplierId: id },
+    });
+    if (purchaseCount > 0) {
+      throw new ConflictException(
+        'Tidak dapat menghapus supplier dengan riwayat pembelian',
+      );
+    }
+
     // Prevent deletion if supplier has outstanding AP
     if (supplier.outstandingAp.toNumber() > 0) {
       throw new ConflictException(
