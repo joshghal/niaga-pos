@@ -164,7 +164,7 @@ export class ProductsService {
       return alias.product;
     }
 
-    // 3. Try code match as last resort
+    // 3. Try code match
     product = await this.prisma.product.findFirst({
       where: {
         code: barcode,
@@ -179,6 +179,46 @@ export class ProductsService {
 
     if (product) {
       return product;
+    }
+
+    // 4. Try last 4 digits of barcode/code (VB6: scanner partial match)
+    if (barcode.length >= 4) {
+      const last4 = barcode.slice(-4);
+      product = await this.prisma.product.findFirst({
+        where: {
+          isActive: true,
+          OR: [
+            { barcode: { endsWith: last4 } },
+            { code: { endsWith: last4 } },
+          ],
+        },
+        include: {
+          category: { select: { id: true, code: true, name: true } },
+          prices: { orderBy: { priceLevel: 'asc' } },
+          aliases: true,
+        },
+      });
+      if (product) return product;
+    }
+
+    // 5. EAN13 barcode: trim check digit and retry (VB6: FrmPenjualan scanner handler)
+    if (barcode.length === 13) {
+      const trimmed = barcode.slice(0, 12);
+      product = await this.prisma.product.findFirst({
+        where: {
+          isActive: true,
+          OR: [
+            { barcode: trimmed },
+            { code: trimmed },
+          ],
+        },
+        include: {
+          category: { select: { id: true, code: true, name: true } },
+          prices: { orderBy: { priceLevel: 'asc' } },
+          aliases: true,
+        },
+      });
+      if (product) return product;
     }
 
     throw new NotFoundException(

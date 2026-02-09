@@ -8021,4 +8021,80 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(Number(res.body.data.total)).toBe(30000);
     });
   });
+
+  // ===========================================================================
+  // Phase 4.7 Batch 6 — Extended Barcode Lookup (B4)
+  // ===========================================================================
+  describe('Phase 4.7 Batch 6 — Extended Barcode Lookup', () => {
+    let b6ProductId: string;
+
+    it('#B6-setup create product with barcode for lookup tests', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: 'B6XYZQ-001',
+          name: 'Barcode Test Product',
+          barcode: '5577009944XQ',
+          unit: 'PCS',
+          prices: [{ priceLevel: 1, sellPrice: 5000 }],
+        })
+        .expect(201);
+      b6ProductId = res.body.data.id;
+      expect(b6ProductId).toBeDefined();
+    });
+
+    it('#B6-01 lookup by exact barcode', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/api/products/lookup?barcode=5577009944XQ')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(res.body.data.id).toBe(b6ProductId);
+    });
+
+    it('#B6-02 lookup by product code', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/api/products/lookup?barcode=B6XYZQ-001')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(res.body.data.id).toBe(b6ProductId);
+    });
+
+    it('#B6-03 lookup by last 4 digits of barcode', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/api/products/lookup?barcode=44XQ')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(res.body.data.id).toBe(b6ProductId);
+    });
+
+    it('#B6-04 lookup by EAN13 trims check digit', async () => {
+      // Create product with 12-char barcode
+      const res12 = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: 'B6-PROD-EAN',
+          name: 'EAN13 Test Product',
+          barcode: '772288334455',
+          unit: 'PCS',
+          prices: [{ priceLevel: 1, sellPrice: 6000 }],
+        })
+        .expect(201);
+
+      // Lookup with 13-char EAN13 (appended check digit '9') → trims to 12 chars
+      const res = await request(app.getHttpServer())
+        .get('/api/products/lookup?barcode=7722883344559')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(res.body.data.id).toBe(res12.body.data.id);
+    });
+
+    it('#B6-05 lookup returns 404 when nothing found', async () => {
+      await request(app.getHttpServer())
+        .get('/api/products/lookup?barcode=NONEXISTENT999')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(404);
+    });
+  });
 });
