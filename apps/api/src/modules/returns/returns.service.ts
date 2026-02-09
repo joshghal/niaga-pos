@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FifoService } from '../sales/fifo.service';
+import { FinanceService } from '../finance/finance.service';
 import { CreateSaleReturnDto } from './dto/create-sale-return.dto';
 import { CreatePurchaseReturnDto } from './dto/create-purchase-return.dto';
 import { QueryReturnDto } from './dto/query-return.dto';
@@ -29,6 +30,7 @@ export class ReturnsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly fifoService: FifoService,
+    private readonly financeService: FinanceService,
   ) {}
 
   // ====================================================================
@@ -36,6 +38,11 @@ export class ReturnsService {
   // ====================================================================
 
   async createSaleReturn(dto: CreateSaleReturnDto, operator: string) {
+    // Fix 13: Non-invoice sale return mode — VB6: FrmReturPenjualan.frm lines 1355-1575
+    if (!dto.saleHeaderId) {
+      return this.createNonInvoiceSaleReturn(dto, operator);
+    }
+
     // Validate sale exists and is not cancelled
     const sale = await this.prisma.saleHeader.findUnique({
       where: { id: dto.saleHeaderId },
@@ -125,10 +132,17 @@ export class ReturnsService {
         // Use sell price from the first matching detail
         const sellPrice = new Decimal(sale.details[0].sellPrice);
         const discountPct = new Decimal(sale.details[0].discountPct);
+        const taxPct = new Decimal(sale.details[0].taxPct);
         let returnValue = sellPrice.mul(returnQty);
         if (discountPct.gt(0)) {
           returnValue = returnValue.mul(
             new Decimal(1).minus(discountPct.div(100)),
+          );
+        }
+        // DEV-SRET-08: Include PPN tax in return value (VB6 includes tax)
+        if (taxPct.gt(0)) {
+          returnValue = returnValue.mul(
+            new Decimal(1).plus(taxPct.div(100)),
           );
         }
 
@@ -143,7 +157,7 @@ export class ReturnsService {
         const saleReturn = await tx.saleReturn.create({
           data: {
             returnNumber,
-            saleHeaderId: dto.saleHeaderId,
+            ...(dto.saleHeaderId ? { saleHeaderId: dto.saleHeaderId } : {}),
             returnDate: new Date(dto.returnDate),
             productId: dto.productId,
             quantity: returnQty.toNumber(),
@@ -155,7 +169,7 @@ export class ReturnsService {
             returnValue: returnValue.toDecimalPlaces(2).toNumber(),
             purchaseDetailId: primaryPurchaseDetailId,
             operator,
-          },
+          } as Prisma.SaleReturnUncheckedCreateInput,
           include: {
             product: {
               select: { id: true, code: true, name: true, unit: true },
@@ -163,13 +177,62 @@ export class ReturnsService {
           },
         });
 
-        // Restore product stock
-        await tx.product.update({
-          where: { id: dto.productId },
+        // DEV-SRET-05: Track return qty on sale detail
+        await tx.$executeRaw`
+          UPDATE sale_details
+          SET return_qty = return_qty + ${returnQty.toNumber()}::int
+          WHERE sale_header_id = ${dto.saleHeaderId}::uuid
+            AND product_id = ${dto.productId}::uuid
+        `;
+
+        // E1: stockActual is reconciled by reverseFifo (FIFO sums)
+
+        // Fix 3: Update sale header totals (VB6 FrmReturPenjualan lines 1488-1519)
+        // Reduce Nilai_Penjualan (total) by return value
+        await tx.saleHeader.update({
+          where: { id: dto.saleHeaderId },
           data: {
-            stockActual: { increment: returnQty.toNumber() },
+            total: { decrement: returnValue.toDecimalPlaces(2).toNumber() },
           },
         });
+
+        // Re-evaluate settlement: if totalPaid >= new total, set to lunas
+        const updatedSale = await tx.saleHeader.findUnique({
+          where: { id: dto.saleHeaderId },
+          select: { total: true, downPayment: true, paymentType: true, invoiceNumber: true },
+        });
+
+        if (updatedSale) {
+          const totalPayments = await tx.receivablePayment.aggregate({
+            where: { saleHeaderId: dto.saleHeaderId },
+            _sum: { amount: true },
+          });
+          const totalPaid = new Decimal(updatedSale.downPayment || 0).plus(
+            new Decimal(totalPayments._sum.amount || 0),
+          );
+          if (totalPaid.gte(new Decimal(updatedSale.total))) {
+            await tx.saleHeader.update({
+              where: { id: dto.saleHeaderId },
+              data: { settlement: 'lunas' },
+            });
+          }
+        }
+
+        // Fix 4: Cash refund for tunai sales (VB6 FrmReturPenjualan line 1533)
+        // Insert a Kas Keluar entry when original sale was tunai
+        if (sale.paymentType === 'tunai') {
+          await tx.cashTransaction.create({
+            data: {
+              transactionDate: new Date(dto.returnDate),
+              direction: 'keluar',
+              amount: returnValue.toDecimalPlaces(2).toNumber(),
+              description: `Retur penjualan ${returnNumber} dari faktur ${sale.invoiceNumber}`,
+              operator,
+              referenceType: 'sale_return',
+              referenceId: saleReturn.id,
+            },
+          });
+        }
 
         // Update customer balances if sale had a customer
         if (sale.customerId) {
@@ -192,10 +255,294 @@ export class ReturnsService {
               },
             });
           }
+
+          // Fix 28: Reverse earned points proportionally on sale return
+          // VB6: FrmReturPenjualan.frm:1447-1451
+          const salePointsEarned = new Decimal(sale.pointsEarned);
+          if (salePointsEarned.gt(0)) {
+            // Get total quantity across ALL products in this sale
+            const allDetails = await tx.saleDetail.findMany({
+              where: { saleHeaderId: dto.saleHeaderId },
+              select: { quantity: true },
+            });
+            const totalQtyAllProducts = allDetails.reduce(
+              (sum, d) => sum.plus(new Decimal(d.quantity)),
+              new Decimal(0),
+            );
+
+            if (totalQtyAllProducts.gt(0)) {
+              // Points to reverse = floor(pointsEarned * returnQty / totalQty)
+              const pointsToReverse = Math.floor(
+                salePointsEarned.mul(returnQty).div(totalQtyAllProducts).toNumber(),
+              );
+
+              if (pointsToReverse > 0) {
+                // Get current point balance — clamp to 0 (don't go negative)
+                const pointBalance = await tx.pointBalance.findUnique({
+                  where: { customerId: sale.customerId! },
+                });
+
+                if (pointBalance) {
+                  const currentBalance = new Decimal(pointBalance.balance);
+                  const actualDeduction = Math.min(pointsToReverse, currentBalance.toNumber());
+
+                  if (actualDeduction > 0) {
+                    await tx.pointBalance.update({
+                      where: { customerId: sale.customerId! },
+                      data: { balance: { decrement: actualDeduction } },
+                    });
+
+                    this.logger.log(
+                      `Fix 28: Reversed ${actualDeduction} points for customer ${sale.customerId} on return ${returnNumber}`,
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Fix 29: Overpayment refund for kredit returns
+        // VB6: Issues kas keluar when kredit sale return causes overpayment
+        if (sale.paymentType === 'kredit' && sale.customerId && updatedSale) {
+          // updatedSale.total is already the post-return total (decremented at line 177 above)
+          const postReturnTotal = new Decimal(updatedSale.total.toString());
+          // Get totalPaid = downPayment + SUM(receivablePayments)
+          const arPayments = await tx.receivablePayment.aggregate({
+            where: { saleHeaderId: dto.saleHeaderId },
+            _sum: { amount: true },
+          });
+          const totalPaid = new Decimal(updatedSale.downPayment?.toString() ?? '0').plus(
+            new Decimal(arPayments._sum.amount?.toString() ?? '0'),
+          );
+
+          if (totalPaid.gt(postReturnTotal) && postReturnTotal.gte(0)) {
+            const overpayment = totalPaid.minus(postReturnTotal).toDecimalPlaces(2);
+            if (overpayment.gt(0)) {
+              await this.financeService.createCashEntryInTx(tx, {
+                date: new Date(dto.returnDate),
+                direction: 'keluar',
+                amount: overpayment.toNumber(),
+                description: `Refund kelebihan bayar retur ${returnNumber} dari faktur ${sale.invoiceNumber}`,
+                operator,
+                referenceType: 'sale_return_refund',
+                referenceId: saleReturn.id,
+              });
+
+              this.logger.log(
+                `Fix 29: Overpayment refund Rp ${overpayment} for kredit return ${returnNumber}`,
+              );
+            }
+          }
         }
 
         this.logger.log(
           `Retur penjualan ${returnNumber} dibuat oleh ${operator} — ${returnQty} unit`,
+        );
+
+        return saleReturn;
+      },
+      { timeout: 15000 },
+    );
+  }
+
+  // ====================================================================
+  // createNonInvoiceSaleReturn — VB6: FrmReturPenjualan.frm lines 1355-1575
+  // ====================================================================
+
+  private async createNonInvoiceSaleReturn(
+    dto: CreateSaleReturnDto,
+    operator: string,
+  ) {
+    if (!dto.customerId) {
+      throw new BadRequestException(
+        'Customer harus dipilih untuk retur tanpa faktur penjualan',
+      );
+    }
+    if (!dto.productId || !dto.quantity) {
+      throw new BadRequestException(
+        'Produk dan jumlah harus diisi untuk retur tanpa faktur',
+      );
+    }
+
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: dto.customerId },
+      select: { id: true, code: true, name: true, depositBalance: true },
+    });
+    if (!customer) {
+      throw new NotFoundException(
+        `Pelanggan dengan ID ${dto.customerId} tidak ditemukan`,
+      );
+    }
+
+    const product = await this.prisma.product.findUnique({
+      where: { id: dto.productId },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        unit: true,
+        costPrice: true,
+        prices: {
+          where: { priceLevel: 1 },
+          select: { sellPrice: true },
+        },
+      },
+    });
+    if (!product) {
+      throw new NotFoundException(
+        `Produk dengan ID ${dto.productId} tidak ditemukan`,
+      );
+    }
+
+    const returnQty = new Decimal(dto.quantity);
+    const costPrice = new Decimal(product.costPrice);
+    const sellPrice =
+      product.prices.length > 0
+        ? new Decimal(product.prices[0].sellPrice)
+        : costPrice;
+    const returnValue = sellPrice.mul(returnQty).toDecimalPlaces(2);
+    const returnMode = dto.returnMode ?? 'cash';
+    const returnDate = new Date(dto.returnDate);
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Generate return number
+        const returnNumber = await this.generateReturnNumber(
+          tx,
+          'RJ',
+          returnDate,
+        );
+
+        // Create SaleReturn record with saleHeaderId = null (non-invoice)
+        const saleReturn = await tx.saleReturn.create({
+          data: {
+            returnNumber,
+            returnDate,
+            productId: dto.productId,
+            quantity: returnQty.toNumber(),
+            sellPrice: sellPrice.toNumber(),
+            costPrice: costPrice.toNumber(),
+            returnValue: returnValue.toNumber(),
+            operator,
+          } as Prisma.SaleReturnUncheckedCreateInput,
+          include: {
+            product: {
+              select: { id: true, code: true, name: true, unit: true },
+            },
+          },
+        });
+
+        // Create a new FIFO batch (PurchaseDetail) to restock the returned items
+        const returnDateStr = returnDate.toISOString().slice(0, 10);
+        await tx.$executeRaw`
+          INSERT INTO purchase_details (
+            id, product_id, purchase_header_id, purchase_price,
+            quantity, remaining,
+            discount_1, discount_2, discount_3, discount_4,
+            tax_pct, origin_tax_pct,
+            purchase_date, purchase_time,
+            origin, is_validated, created_at
+          ) VALUES (
+            gen_random_uuid(), ${dto.productId}::uuid, NULL, ${costPrice.toNumber()},
+            ${returnQty.toNumber()}, ${returnQty.toNumber()},
+            0, 0, 0, 0,
+            0, 0,
+            ${returnDateStr}::date, now()::time,
+            'return', false, NOW()
+          )
+        `;
+
+        // Reconcile stock from FIFO sums
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
+        await tx.product.update({
+          where: { id: dto.productId },
+          data: {
+            stockActual: Number((stockSum as any[])[0]?.total ?? 0),
+          },
+        });
+
+        // Handle return mode
+        if (returnMode === 'cash') {
+          // Create kas keluar (cash refund)
+          await this.financeService.createCashEntryInTx(tx, {
+            date: returnDate,
+            direction: 'keluar',
+            amount: returnValue.toNumber(),
+            description: `Retur penjualan non-faktur ${returnNumber} - ${customer.name}`,
+            operator,
+            referenceType: 'sale_return',
+            referenceId: saleReturn.id,
+          });
+        } else if (returnMode === 'points') {
+          // Deduct points from PointBalance
+          const pointBalance = await tx.pointBalance.findUnique({
+            where: { customerId: dto.customerId! },
+          });
+          if (!pointBalance) {
+            throw new BadRequestException(
+              'Pelanggan tidak memiliki saldo poin',
+            );
+          }
+          const currentBalance = new Decimal(pointBalance.balance);
+          if (currentBalance.lt(returnValue)) {
+            throw new BadRequestException(
+              `Saldo poin tidak cukup (saldo: ${currentBalance}, dibutuhkan: ${returnValue})`,
+            );
+          }
+          await tx.pointBalance.update({
+            where: { customerId: dto.customerId! },
+            data: { balance: { decrement: returnValue.toNumber() } },
+          });
+        } else if (returnMode === 'deposit') {
+          // Credit customer deposit
+          // Generate deposit receipt number
+          const depositDateStr = returnDate
+            .toISOString()
+            .slice(2, 10)
+            .replace(/-/g, '');
+          const depositPrefix = `DP-${depositDateStr}`;
+          const lastDeposit = await tx.customerDeposit.findFirst({
+            where: { receiptNumber: { startsWith: depositPrefix } },
+            orderBy: { receiptNumber: 'desc' },
+            select: { receiptNumber: true },
+          });
+          let depositSeq = 1;
+          if (lastDeposit) {
+            const lastSeq = parseInt(
+              lastDeposit.receiptNumber.slice(-4) || '0',
+              10,
+            );
+            depositSeq = lastSeq + 1;
+          }
+          const depositReceiptNumber = `${depositPrefix}${depositSeq.toString().padStart(4, '0')}`;
+
+          await tx.customerDeposit.create({
+            data: {
+              receiptNumber: depositReceiptNumber,
+              depositDate: returnDate,
+              customerId: dto.customerId!,
+              creditAmount: returnValue.toNumber(),
+              debitAmount: 0,
+              source: `Retur penjualan non-faktur ${returnNumber}`,
+              operator,
+              notes: `Auto-credit dari retur penjualan ${returnNumber}`,
+            },
+          });
+          await tx.customer.update({
+            where: { id: dto.customerId! },
+            data: {
+              depositBalance: { increment: returnValue.toNumber() },
+            },
+          });
+        }
+
+        this.logger.log(
+          `Retur penjualan non-faktur ${returnNumber} dibuat oleh ${operator} — ${returnQty} unit (mode: ${returnMode})`,
         );
 
         return saleReturn;
@@ -212,6 +559,141 @@ export class ReturnsService {
     dto: CreatePurchaseReturnDto,
     operator: string,
   ) {
+    // D1: Non-invoice purchase return
+    if (!dto.purchaseHeaderId) {
+      // Must have supplierId for non-invoice returns
+      if (!dto.supplierId) {
+        throw new BadRequestException(
+          'Supplier harus dipilih untuk retur tanpa faktur pembelian',
+        );
+      }
+
+      const supplier = await this.prisma.supplier.findUnique({
+        where: { id: dto.supplierId },
+        select: { id: true, code: true, name: true },
+      });
+      if (!supplier) {
+        throw new NotFoundException(`Supplier dengan ID ${dto.supplierId} tidak ditemukan`);
+      }
+
+      const product = await this.prisma.product.findUnique({
+        where: { id: dto.productId },
+        select: { id: true, code: true, name: true, unit: true, purchasePrice: true },
+      });
+      if (!product) {
+        throw new NotFoundException(`Produk dengan ID ${dto.productId} tidak ditemukan`);
+      }
+
+      const returnQty = new Decimal(dto.quantity);
+      const purchasePrice = new Decimal(dto.purchasePrice ?? product.purchasePrice);
+      const returnValue = purchasePrice.mul(returnQty).toDecimalPlaces(2);
+
+      // DEV-PRET-01: Validate FIFO stock before non-invoice return
+      const availableStock = await this.prisma.$queryRaw`
+        SELECT COALESCE(SUM(remaining), 0) as total
+        FROM purchase_details
+        WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+      `;
+      const available = new Decimal(Number((availableStock as any[])[0]?.total ?? 0));
+      if (available.lt(returnQty)) {
+        throw new BadRequestException(
+          `Stok FIFO tidak cukup untuk retur. Tersedia: ${available}, diminta: ${returnQty}`,
+        );
+      }
+
+      return this.prisma.$transaction(async (tx) => {
+        const returnNumber = await this.generateReturnNumber(tx, 'RB', new Date(dto.returnDate));
+
+        const purchaseReturn = await tx.purchaseReturn.create({
+          data: {
+            returnNumber,
+            purchaseHeaderId: null,
+            returnDate: new Date(dto.returnDate),
+            productId: dto.productId,
+            supplierId: dto.supplierId!,
+            quantity: returnQty.toNumber(),
+            purchasePrice: purchasePrice.toNumber(),
+            returnValue: returnValue.toNumber(),
+            operator,
+          } as unknown as Prisma.PurchaseReturnUncheckedCreateInput,
+          include: {
+            product: { select: { id: true, code: true, name: true, unit: true } },
+            supplier: { select: { id: true, code: true, name: true } },
+          },
+        });
+
+        // Fix 1: Non-invoice purchase return consumes FIFO batches oldest-first
+        // (VB6 FrmReturPembelian.frm lines 1261-1290)
+        const batches = await tx.$queryRaw`
+          SELECT id, remaining, purchase_price, discount_1, discount_2, discount_3, discount_4, tax_pct
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          ORDER BY purchase_date ASC, purchase_time ASC
+          FOR UPDATE
+        `;
+
+        let remainingToDeduct = new Decimal(returnQty);
+        for (const batch of batches as any[]) {
+          if (remainingToDeduct.lte(0)) break;
+          const batchRemaining = new Decimal(batch.remaining);
+          const toDeduct = Decimal.min(batchRemaining, remainingToDeduct);
+          await tx.$executeRaw`
+            UPDATE purchase_details SET remaining = remaining - ${toDeduct.toNumber()}
+            WHERE id = ${batch.id}::uuid
+          `;
+          remainingToDeduct = remainingToDeduct.minus(toDeduct);
+        }
+
+        // Reconcile stock from FIFO sums
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
+        await tx.product.update({
+          where: { id: dto.productId },
+          data: { stockActual: Number((stockSum as any[])[0]?.total ?? 0) },
+        });
+
+        // Recalculate costPrice (Harga_Modal) from weighted average of remaining batches
+        const costCalc = await tx.$queryRaw`
+          SELECT COALESCE(
+            SUM(remaining * purchase_price
+              * (1 - discount_1 / 100)
+              * (1 - discount_2 / 100)
+              * (1 - discount_3 / 100)
+              * (1 - discount_4 / 100)
+              * (1 + tax_pct / 100)
+            ) / NULLIF(SUM(remaining), 0),
+            0
+          ) as avg_cost
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
+        const newCostPrice = Number((costCalc as any[])[0]?.avg_cost ?? 0);
+        await tx.product.update({
+          where: { id: dto.productId },
+          data: { costPrice: newCostPrice },
+        });
+
+        // DEV-PRET-02: NO AP reduction for non-invoice returns
+        // VB6 FrmReturPembelian.frm:1298 — AP reduction only happens in Check1.Value=0 block (invoice-based)
+
+        // DEV-PRET-05: Decrement supplier.totalPurchases on return
+        await tx.supplier.update({
+          where: { id: dto.supplierId! },
+          data: { totalPurchases: { decrement: returnValue.toNumber() } },
+        });
+
+        this.logger.log(
+          `Retur pembelian tanpa faktur ${returnNumber} dibuat oleh ${operator} — ${returnQty} unit`,
+        );
+
+        return purchaseReturn;
+      }, { timeout: 15000 });
+    }
+
+    // Original flow (with purchaseHeaderId)
     // Validate purchase exists
     const purchase = await this.prisma.purchaseHeader.findUnique({
       where: { id: dto.purchaseHeaderId },
@@ -219,6 +701,19 @@ export class ReturnsService {
         details: {
           where: { productId: dto.productId },
           orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            purchasePrice: true,
+            quantity: true,
+            remaining: true,
+            discount1: true,
+            discount2: true,
+            discount3: true,
+            discount4: true,
+            taxPct: true,
+            returnQuantity: true,
+            createdAt: true,
+          },
         },
         supplier: { select: { id: true, code: true, name: true } },
       },
@@ -292,10 +787,29 @@ export class ReturnsService {
           remainingToDeduct = remainingToDeduct.minus(toDeduct);
         }
 
-        // Calculate return value
-        const returnValue = purchasePrice
-          .mul(returnQty)
-          .toDecimalPlaces(2);
+        // DEV-PRET-07: Return value with discounts + tax — VB6: FrmReturPembelian.frm:1251
+        // Calculate net price: purchasePrice * (1-d1/100) * (1-d2/100) * (1-d3/100) * (1-d4/100) * (1+taxPct/100)
+        const detail0 = purchase.details[0];
+        let netPrice = new Decimal(detail0.purchasePrice);
+        const discounts = [
+          detail0.discount1,
+          detail0.discount2,
+          detail0.discount3,
+          detail0.discount4,
+        ];
+        for (const d of discounts) {
+          if (Number(d) > 0) {
+            netPrice = netPrice.mul(
+              new Decimal(1).minus(new Decimal(Number(d)).div(100)),
+            );
+          }
+        }
+        if (Number(detail0.taxPct) > 0) {
+          netPrice = netPrice.mul(
+            new Decimal(1).plus(new Decimal(Number(detail0.taxPct)).div(100)),
+          );
+        }
+        const returnValue = netPrice.mul(returnQty).toDecimalPlaces(2);
 
         // Generate return number
         const returnNumber = await this.generateReturnNumber(
@@ -308,7 +822,7 @@ export class ReturnsService {
         const purchaseReturn = await tx.purchaseReturn.create({
           data: {
             returnNumber,
-            purchaseHeaderId: dto.purchaseHeaderId,
+            purchaseHeaderId: dto.purchaseHeaderId!,
             returnDate: new Date(dto.returnDate),
             productId: dto.productId,
             supplierId: purchase.supplierId,
@@ -327,25 +841,123 @@ export class ReturnsService {
           },
         });
 
-        // Decrement product stock
+        // Fix 5: Reconcile stock from FIFO sums (instead of direct decrement)
+        // and recalculate costPrice (VB6 FrmReturPembelian Hitung_Retur lines 1707-1721)
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
         await tx.product.update({
           where: { id: dto.productId },
+          data: { stockActual: Number((stockSum as any[])[0]?.total ?? 0) },
+        });
+
+        // Recalculate costPrice (Harga_Modal) from weighted average of remaining FIFO batches
+        const costCalc = await tx.$queryRaw`
+          SELECT COALESCE(
+            SUM(remaining * purchase_price
+              * (1 - discount_1 / 100)
+              * (1 - discount_2 / 100)
+              * (1 - discount_3 / 100)
+              * (1 - discount_4 / 100)
+              * (1 + tax_pct / 100)
+            ) / NULLIF(SUM(remaining), 0),
+            0
+          ) as avg_cost
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
+        const newCostPrice = Number((costCalc as any[])[0]?.avg_cost ?? 0);
+        await tx.product.update({
+          where: { id: dto.productId },
+          data: { costPrice: newCostPrice },
+        });
+
+        // DEV-PRET-04: Update purchase header after return — VB6: FrmReturPembelian
+        // Reduce total by returnValue, re-evaluate settlement
+        await tx.purchaseHeader.update({
+          where: { id: dto.purchaseHeaderId! },
           data: {
-            stockActual: { decrement: returnQty.toNumber() },
+            total: { decrement: returnValue.toNumber() },
           },
         });
 
-        // If purchase was kredit, reduce supplier AP
-        if (purchase.purchaseType === 'kredit') {
-          await tx.supplier.update({
-            where: { id: purchase.supplierId },
-            data: {
-              outstandingAp: {
-                decrement: returnValue.toNumber(),
-              },
-            },
+        // Re-evaluate settlement: if totalPaid >= new total, set to lunas
+        const updatedPurchase = await tx.purchaseHeader.findUnique({
+          where: { id: dto.purchaseHeaderId! },
+          select: { total: true, downPayment: true, purchaseType: true },
+        });
+        if (updatedPurchase) {
+          const totalPayments = await tx.payablePayment.aggregate({
+            where: { purchaseHeaderId: dto.purchaseHeaderId! },
+            _sum: { amount: true },
           });
+          const totalPaid = new Decimal(updatedPurchase.downPayment || 0).plus(
+            new Decimal(totalPayments._sum.amount || 0),
+          );
+          if (totalPaid.gte(new Decimal(updatedPurchase.total))) {
+            await tx.purchaseHeader.update({
+              where: { id: dto.purchaseHeaderId! },
+              data: { settlement: 'lunas' },
+            });
+          }
         }
+
+        // Fix 17: Complex AP recalculation — VB6: FrmReturPembelian.frm:1309-1352
+        // Recalculate AP = header.total - header.downPayment - SUM(payments) - SUM(returns)
+        // Clamp to min 0, then adjust supplier.outstandingAp by the difference
+        if (purchase.purchaseType === 'kredit') {
+          const apPayments = await tx.payablePayment.aggregate({
+            where: { purchaseHeaderId: dto.purchaseHeaderId! },
+            _sum: { amount: true },
+          });
+          const apReturns = await tx.purchaseReturn.aggregate({
+            where: { purchaseHeaderId: dto.purchaseHeaderId! },
+            _sum: { returnValue: true },
+          });
+
+          // Use the UPDATED header total (after decrement above)
+          const updatedHeader = await tx.purchaseHeader.findUnique({
+            where: { id: dto.purchaseHeaderId! },
+            select: { total: true, downPayment: true },
+          });
+
+          const headerTotal = new Decimal(updatedHeader!.total.toString());
+          const headerDp = new Decimal(updatedHeader!.downPayment.toString());
+          const paidSoFar = new Decimal(apPayments._sum.amount?.toString() ?? '0');
+          const returnedSoFar = new Decimal(apReturns._sum.returnValue?.toString() ?? '0');
+
+          // New outstanding for this header = total - dp - paid - returned (clamped to 0)
+          const newOutstanding = Decimal.max(
+            headerTotal.minus(headerDp).minus(paidSoFar).minus(returnedSoFar),
+            new Decimal(0),
+          );
+
+          // Old outstanding (before this return) = total - dp - paid - (returned - thisReturn)
+          const oldOutstanding = Decimal.max(
+            headerTotal.minus(headerDp).minus(paidSoFar).minus(returnedSoFar.minus(returnValue)),
+            new Decimal(0),
+          );
+
+          const difference = oldOutstanding.minus(newOutstanding);
+          if (difference.gt(0)) {
+            await tx.supplier.update({
+              where: { id: purchase.supplierId },
+              data: {
+                outstandingAp: {
+                  decrement: difference.toDecimalPlaces(2).toNumber(),
+                },
+              },
+            });
+          }
+        }
+
+        // DEV-PRET-05: Decrement supplier.totalPurchases on return
+        await tx.supplier.update({
+          where: { id: purchase.supplierId },
+          data: { totalPurchases: { decrement: returnValue.toNumber() } },
+        });
 
         this.logger.log(
           `Retur pembelian ${returnNumber} dibuat oleh ${operator} — ${returnQty} unit`,
@@ -494,7 +1106,7 @@ export class ReturnsService {
   }
 
   // ====================================================================
-  // generateReturnNumber — RJ-YYYYMMDD-NNNN or RB-YYYYMMDD-NNNN
+  // generateReturnNumber — RJ-YYMMDDNNNN or RB-YYMMDDNNNN (VB6 format)
   // ====================================================================
 
   private async generateReturnNumber(
@@ -504,7 +1116,7 @@ export class ReturnsService {
   ): Promise<string> {
     const dateStr = returnDate
       .toISOString()
-      .slice(0, 10)
+      .slice(2, 10)
       .replace(/-/g, '');
     const fullPrefix = `${prefix}-${dateStr}`;
 
@@ -517,13 +1129,10 @@ export class ReturnsService {
 
       let seq = 1;
       if (last) {
-        const lastSeq = parseInt(
-          last.returnNumber.split('-').pop() || '0',
-          10,
-        );
+        const lastSeq = parseInt(last.returnNumber.slice(-4) || '0', 10);
         seq = lastSeq + 1;
       }
-      return `${fullPrefix}-${seq.toString().padStart(4, '0')}`;
+      return `${fullPrefix}${seq.toString().padStart(4, '0')}`;
     } else {
       const last = await tx.purchaseReturn.findFirst({
         where: { returnNumber: { startsWith: fullPrefix } },
@@ -533,13 +1142,10 @@ export class ReturnsService {
 
       let seq = 1;
       if (last) {
-        const lastSeq = parseInt(
-          last.returnNumber.split('-').pop() || '0',
-          10,
-        );
+        const lastSeq = parseInt(last.returnNumber.slice(-4) || '0', 10);
         seq = lastSeq + 1;
       }
-      return `${fullPrefix}-${seq.toString().padStart(4, '0')}`;
+      return `${fullPrefix}${seq.toString().padStart(4, '0')}`;
     }
   }
 }

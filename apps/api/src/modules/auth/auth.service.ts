@@ -11,7 +11,7 @@ import * as bcrypt from 'bcrypt';
 import Redis from 'ioredis';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtPayload } from '../../common/decorators/current-user.decorator';
-import { User } from '@prisma/client';
+import { User, UserRole } from '@prisma/client';
 
 /** Shape returned to controllers after a successful login / refresh. */
 export interface TokenPair {
@@ -304,6 +304,70 @@ export class AuthService implements OnModuleDestroy {
         await this.redis.del(...keys);
       }
     } while (cursor !== '0');
+  }
+
+  // ====================================================================
+  // Permissions
+  // ====================================================================
+
+  /**
+   * Return the effective permissions for a given user, combining:
+   *  - Base permissions from the Permission table (by user role)
+   *  - Per-user overrides from UserPermissionOverride
+   *
+   * Mirrors VB6 FrmMenu.frm:1199-1243 where each user's menu access
+   * is resolved from the global `Menu` table plus per-user overrides.
+   */
+  async getEffectivePermissions(userId: string): Promise<{
+    role: UserRole;
+    basePermissions: { resource: string; action: string }[];
+    overrides: { resource: string; action: string; granted: boolean }[];
+    effectivePermissions: { resource: string; action: string; granted: boolean }[];
+  }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User tidak ditemukan');
+    }
+
+    // 1. Base permissions for the user's role
+    const basePermissions = await this.prisma.permission.findMany({
+      where: { role: user.role },
+      select: { resource: true, action: true },
+    });
+
+    // 2. Per-user overrides
+    const overrides = await this.prisma.userPermissionOverride.findMany({
+      where: { userId },
+      select: { resource: true, action: true, granted: true },
+    });
+
+    // 3. Merge: start with base permissions, apply overrides
+    const permMap = new Map<string, { resource: string; action: string; granted: boolean }>();
+
+    // Add all base permissions as granted
+    for (const bp of basePermissions) {
+      const key = `${bp.resource}::${bp.action}`;
+      permMap.set(key, { resource: bp.resource, action: bp.action, granted: true });
+    }
+
+    // Apply overrides (grant new permissions or revoke existing ones)
+    for (const ov of overrides) {
+      const key = `${ov.resource}::${ov.action}`;
+      permMap.set(key, { resource: ov.resource, action: ov.action, granted: ov.granted });
+    }
+
+    const effectivePermissions = Array.from(permMap.values());
+
+    return {
+      role: user.role,
+      basePermissions,
+      overrides,
+      effectivePermissions,
+    };
   }
 
   /** Expose TTL values for the controller to set cookie max-age. */

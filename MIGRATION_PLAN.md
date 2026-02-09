@@ -1128,12 +1128,20 @@ User dropdown → checkbox matrix per menu item → saves to Menu table.
 |---|---|---|
 | Phase 1: Foundation | **COMPLETE** | Monorepo, Prisma schema, Docker, shared pkg |
 | Phase 2: Core Backend | **COMPLETE** | Auth + 6 CRUD modules, 65 E2E tests passing |
-| Phase 3: Transaction Engine | NOT STARTED | FIFO, Sales, Purchases, Returns |
-| Phase 4: Payments + Finance | NOT STARTED | AR/AP, Giro, Cash, Loyalty |
+| Phase 3: Transaction Engine | **COMPLETE** | FIFO, Sales, Purchases, Returns — 4/4 modules + 17 advanced tests |
+| Phase 4: Payments & Finance | **COMPLETE** | AR/AP, Giro, Cash, Loyalty — 3 modules + 8 integration tests |
+| Phase 4.5: Business Logic Alignment | **COMPLETE** | 19 VB6 mismatches fixed + 21 new tests |
+| Phase 4.6: Deviation Fixes (TDD) | **COMPLETE** | 27 deviations fixed + 47 new tests — 92.7% VB6 alignment |
 | Phase 5: Frontend - Core | NOT STARTED | Layout, POS Terminal, Purchases, PDF |
 | Phase 6: Frontend - Data | NOT STARTED | Master Data, Returns, Payments, Reports |
 | Phase 7: Settings & Admin | NOT STARTED | Config, Users, Access Rights |
 | Phase 8: Dashboard | NOT STARTED | Real-time widgets (web-only) |
+
+### Backend Summary (as of 2026-02-09)
+- **279/279 E2E tests passing** across all modules
+- **76/82 deviations resolved** (92.7% VB6 alignment)
+- **6 remaining:** 2 intentional improvements + 4 low-impact acceptable differences
+- See `DEVIATION_AUDIT_REPORT.md` for full details
 
 ---
 

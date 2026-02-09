@@ -7,6 +7,7 @@ import {
 import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PackagingService } from '../products/packaging.service';
 import { CreateStockAdjustmentDto } from './dto/create-stock-adjustment.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import {
@@ -29,12 +30,20 @@ export interface PaginatedResult<T> {
 export class InventoryService {
   private readonly logger = new Logger(InventoryService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly packagingService: PackagingService,
+  ) {}
 
   // ====================================================================
   // createStockAdjustment — correct stock discrepancy
   // ====================================================================
 
+  /**
+   * VB6 ref: FrmPenyesuaianStok.frm lines 1113-1148
+   * Stock decrease consumes FIFO batches oldest-first, then reconciles stock from SUM(remaining).
+   * Stock increase just sets stockActual to the new value.
+   */
   async createStockAdjustment(
     dto: CreateStockAdjustmentDto,
     operator: string,
@@ -51,8 +60,8 @@ export class InventoryService {
     }
 
     const stockBefore = new Decimal(product.stockActual);
-    const stockAfter = new Decimal(dto.actualStock);
-    const difference = stockAfter.minus(stockBefore);
+    const stockAfterRequested = new Decimal(dto.actualStock);
+    const difference = stockAfterRequested.minus(stockBefore);
 
     // qtyOut: positive if stock decreased (stock went out)
     const qtyOut = difference.lt(0) ? difference.abs() : new Decimal(0);
@@ -63,6 +72,116 @@ export class InventoryService {
         tx,
         new Date(dto.adjustmentDate),
       );
+
+      let stockAfter: Decimal;
+      let totalCostConsumed = new Decimal(0);
+
+      if (difference.lt(0)) {
+        // VB6: Stock decrease — consume FIFO batches oldest-first
+        const deficit = difference.abs();
+        // DEV-INV-05: Include cost data (discounts + tax) for FIFO consumption
+        // VB6 ref: FrmPenyesuaianStok.frm:1118
+        const batches = await tx.$queryRaw`
+          SELECT id, remaining, purchase_price,
+                 discount_1, discount_2, discount_3, discount_4, tax_pct
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          ORDER BY purchase_date ASC, purchase_time ASC
+          FOR UPDATE
+        `;
+
+        let remainingToDeduct = deficit;
+
+        for (const batch of batches as any[]) {
+          if (remainingToDeduct.lte(0)) break;
+          const batchRemaining = new Decimal(batch.remaining);
+          const toDeduct = Decimal.min(batchRemaining, remainingToDeduct);
+
+          // DEV-INV-05: Calculate cost with 4-tier discounts + tax (VB6 pattern)
+          let batchCost = new Decimal(batch.purchase_price);
+          const discounts = [
+            batch.discount_1,
+            batch.discount_2,
+            batch.discount_3,
+            batch.discount_4,
+          ];
+          for (const d of discounts) {
+            if (Number(d) > 0) {
+              batchCost = batchCost.mul(
+                new Decimal(1).minus(new Decimal(Number(d)).div(100)),
+              );
+            }
+          }
+          if (Number(batch.tax_pct) > 0) {
+            batchCost = batchCost.mul(
+              new Decimal(1).plus(new Decimal(Number(batch.tax_pct)).div(100)),
+            );
+          }
+          totalCostConsumed = totalCostConsumed.plus(batchCost.mul(toDeduct));
+
+          await tx.$executeRaw`
+            UPDATE purchase_details
+            SET remaining = remaining - ${toDeduct.toNumber()}
+            WHERE id = ${batch.id}::uuid
+          `;
+          remainingToDeduct = remainingToDeduct.minus(toDeduct);
+        }
+
+        // VB6: Reconcile stock from FIFO sums
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
+        stockAfter = new Decimal(
+          Number((stockSum as any[])[0]?.total ?? 0),
+        );
+      } else if (difference.gt(0)) {
+        // DEV-INV-01: Stock increase — create FIFO batch with origin='stock_adjustment'
+        // VB6 only allows decrease, but we support increase with FIFO backing
+        // so stock reconciliation (SUM(remaining)) stays consistent.
+        const increase = difference;
+        const now = new Date();
+        const adjDate = new Date(dto.adjustmentDate);
+
+        // Get current purchasePrice from product as the batch cost
+        const productFull = await tx.product.findUnique({
+          where: { id: dto.productId },
+          select: { purchasePrice: true },
+        });
+        const batchPrice = Number(productFull?.purchasePrice ?? 0);
+
+        await tx.$executeRaw`
+          INSERT INTO purchase_details (
+            id, product_id, purchase_header_id, purchase_price,
+            quantity, remaining,
+            discount_1, discount_2, discount_3, discount_4,
+            tax_pct, origin_tax_pct,
+            purchase_date, purchase_time,
+            origin, is_validated, created_at
+          ) VALUES (
+            gen_random_uuid(), ${dto.productId}::uuid, NULL, ${batchPrice},
+            ${increase.toNumber()}, ${increase.toNumber()},
+            0, 0, 0, 0,
+            0, 0,
+            ${adjDate}::date, ${now}::time,
+            'stock_adjustment', false, NOW()
+          )
+        `;
+
+        // Reconcile stock from FIFO sums (same as decrease branch)
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        `;
+        stockAfter = new Decimal(
+          Number((stockSum as any[])[0]?.total ?? 0),
+        );
+      } else {
+        // No change
+        stockAfter = stockAfterRequested;
+      }
 
       // Create adjustment record
       const adjustment = await tx.stockAdjustment.create({
@@ -90,6 +209,22 @@ export class InventoryService {
         data: { stockActual: stockAfter.toNumber() },
       });
 
+      // DEV-INV-02: Create operational expense for stock loss (decrease only)
+      if (difference.lt(0) && totalCostConsumed.gt(0)) {
+        await tx.operationalExpense.create({
+          data: {
+            expenseDate: new Date(dto.adjustmentDate),
+            description: `Selisih stok (rugi): ${product.code} - ${product.name}, qty: ${difference.abs()}, ref: ${referenceNo}`,
+            amount: totalCostConsumed.toDecimalPlaces(2).toNumber(),
+            category: 'stock_loss',
+            operator,
+          },
+        });
+        this.logger.log(
+          `DEV-INV-02: Biaya rugi stok Rp ${totalCostConsumed.toDecimalPlaces(2)} untuk ${referenceNo}`,
+        );
+      }
+
       this.logger.log(
         `Penyesuaian stok ${referenceNo} oleh ${operator}: ${product.code} ${stockBefore} → ${stockAfter} (${difference.gt(0) ? '+' : ''}${difference})`,
       );
@@ -104,6 +239,7 @@ export class InventoryService {
 
   async findStockAdjustments(
     query: QueryStockAdjustmentDto,
+    userRole?: string,
   ): Promise<PaginatedResult<any>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -148,8 +284,17 @@ export class InventoryService {
       this.prisma.stockAdjustment.count({ where }),
     ]);
 
+    // DEV-INV-04: Strip cost-related fields for non-admin users
+    const isAdmin = userRole === 'admin' || userRole === 'super_admin';
+    const strippedData = isAdmin
+      ? data
+      : data.map((adj) => {
+          const { qtyOut, ...rest } = adj as any;
+          return rest;
+        });
+
     return {
-      data,
+      data: strippedData,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
@@ -163,11 +308,41 @@ export class InventoryService {
       throw new BadRequestException('Detail transfer tidak boleh kosong');
     }
 
+    // DEV-INV-06: Validate destination is a branch customer
+    // VB6 ref: FrmTransfer.frm:496-505 loads destinations from Pelanggan WHERE Cabang=True
+    let branchCustomerName: string | null = null;
+    if (dto.destinationCustomerId) {
+      const rows = await this.prisma.$queryRaw<
+        { id: string; name: string; is_branch: boolean }[]
+      >`SELECT id, name, is_branch FROM customers WHERE id = ${dto.destinationCustomerId}::uuid`;
+      const branchCustomer = rows[0];
+      if (!branchCustomer) {
+        throw new NotFoundException(
+          `Pelanggan cabang dengan ID ${dto.destinationCustomerId} tidak ditemukan`,
+        );
+      }
+      if (!branchCustomer.is_branch) {
+        throw new BadRequestException(
+          `Pelanggan "${branchCustomer.name}" bukan cabang`,
+        );
+      }
+      branchCustomerName = branchCustomer.name;
+    }
+
     // Validate all products exist
     const productIds = [...new Set(dto.items.map((i) => i.productId))];
     const products = await this.prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, code: true, name: true, stockActual: true },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        stockActual: true,
+        prices: {
+          where: { priceLevel: 1 },
+          select: { sellPrice: true },
+        },
+      },
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
 
@@ -178,16 +353,54 @@ export class InventoryService {
           `Barang dengan ID ${item.productId} tidak ditemukan`,
         );
       }
-      // Check sufficient stock
-      const available = new Decimal(product.stockActual);
-      if (available.lt(new Decimal(item.quantity))) {
+
+      // DEV-INV-09: Validate sell price exists before transfer
+      const sellPrice1 = product.prices?.[0]?.sellPrice;
+      if (!sellPrice1 || Number(sellPrice1) <= 0) {
         throw new BadRequestException(
-          `Stok ${product.code} tidak cukup. Tersedia: ${available}, diminta: ${item.quantity}`,
+          `Barang "${product.code}" belum memiliki harga jual (sellPrice level 1). Atur harga jual terlebih dahulu.`,
         );
       }
     }
 
     return this.prisma.$transaction(async (tx) => {
+      // DEV-INV-11: Check stock sufficiency with packaging conversion fallback
+      // VB6 ref: FrmTransfer.frm:1070-1078 calls StokBesar()/KonversiLagi()
+      for (const item of dto.items) {
+        const product = productMap.get(item.productId)!;
+        const available = new Decimal(product.stockActual);
+        const qty = new Decimal(item.quantity);
+
+        if (available.lt(qty)) {
+          // Try packaging conversion before rejecting
+          const convCheck = await this.packagingService.checkConvertibleStock(
+            tx,
+            item.productId,
+            qty,
+          );
+          if (convCheck.canConvert) {
+            await this.packagingService.convertPackaging(
+              tx,
+              item.productId,
+              qty,
+            );
+            this.logger.log(
+              `DEV-INV-11: Konversi kemasan untuk ${product.code} dalam transfer`,
+            );
+            // Refresh product stock after conversion
+            const refreshed = await tx.product.findUnique({
+              where: { id: item.productId },
+              select: { stockActual: true },
+            });
+            product.stockActual = refreshed!.stockActual;
+          } else {
+            throw new BadRequestException(
+              `Stok ${product.code} tidak cukup. Tersedia: ${available}, diminta: ${item.quantity}`,
+            );
+          }
+        }
+      }
+
       const transferDate = new Date(dto.transferDate);
       const transferNumber = await this.generateTransferNumber(
         tx,
@@ -197,45 +410,93 @@ export class InventoryService {
       let totalValue = new Decimal(0);
 
       // Create header
+      // DEV-INV-06: Use branch customer name as destination when destinationCustomerId provided
       const header = await tx.transferHeader.create({
         data: {
           transferNumber,
           transferDate,
-          destination: dto.destination ?? null,
+          destination: branchCustomerName ?? (dto.destination ?? null),
           operator,
         },
       });
 
-      // Create details and update stock
+      // Create details and consume FIFO for each item
+      // VB6 ref: Stock transfers consume FIFO when reducing stock
       for (const item of dto.items) {
         const qty = new Decimal(item.quantity);
+        const product = productMap.get(item.productId)!;
 
-        // Get current cost price from latest purchase for valuation
-        const latestBatch = await tx.purchaseDetail.findFirst({
-          where: { productId: item.productId, remaining: { gt: 0 } },
-          orderBy: { createdAt: 'asc' },
-          select: { purchasePrice: true },
-        });
+        // DEV-INV-08: Get sell price from product price level 1
+        const itemSellPrice = Number(product.prices?.[0]?.sellPrice ?? 0);
 
-        const purchasePrice = latestBatch
-          ? new Decimal(latestBatch.purchasePrice)
+        // Consume FIFO batches oldest-first (same pattern as stock adjustment decrease)
+        // DEV-INV-08: Also fetch purchase_header_id to resolve invoice number
+        const batches = await tx.$queryRaw`
+          SELECT pd.id, pd.purchase_price, pd.remaining, pd.purchase_header_id,
+                 ph.invoice_number
+          FROM purchase_details pd
+          LEFT JOIN purchase_headers ph ON ph.id = pd.purchase_header_id
+          WHERE pd.product_id = ${item.productId}::uuid AND pd.remaining > 0
+          ORDER BY pd.purchase_date ASC, pd.purchase_time ASC
+          FOR UPDATE OF pd
+        `;
+
+        let remainingToDeduct = qty;
+        let weightedCost = new Decimal(0);
+        let firstInvoice: string | null = null;
+
+        for (const batch of batches as any[]) {
+          if (remainingToDeduct.lte(0)) break;
+          const batchRemaining = new Decimal(batch.remaining);
+          const toDeduct = Decimal.min(batchRemaining, remainingToDeduct);
+          const batchPrice = new Decimal(batch.purchase_price);
+
+          weightedCost = weightedCost.plus(batchPrice.mul(toDeduct));
+
+          // DEV-INV-08: Capture first consumed batch's purchase invoice
+          if (!firstInvoice && batch.invoice_number) {
+            firstInvoice = batch.invoice_number;
+          }
+
+          await tx.$executeRaw`
+            UPDATE purchase_details
+            SET remaining = remaining - ${toDeduct.toNumber()}
+            WHERE id = ${batch.id}::uuid
+          `;
+          remainingToDeduct = remainingToDeduct.minus(toDeduct);
+        }
+
+        // Use weighted average purchase price for this transfer item
+        const purchasePrice = qty.gt(0)
+          ? weightedCost.div(qty).toDecimalPlaces(2)
           : new Decimal(0);
 
+        // DEV-INV-08: Store sellPrice + sourcePurchaseInvoice on transfer detail
         await tx.transferDetail.create({
           data: {
             transferHeaderId: header.id,
             productId: item.productId,
             quantity: qty.toNumber(),
             purchasePrice: purchasePrice.toNumber(),
+            sellPrice: itemSellPrice,
+            sourcePurchaseInvoice: firstInvoice,
           },
         });
 
-        totalValue = totalValue.plus(purchasePrice.mul(qty));
+        totalValue = totalValue.plus(weightedCost);
 
-        // Decrement stock
+        // Reconcile stock from FIFO sums
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${item.productId}::uuid AND remaining > 0
+        `;
+        const fifoStock = new Decimal(
+          Number((stockSum as any[])[0]?.total ?? 0),
+        );
         await tx.product.update({
           where: { id: item.productId },
-          data: { stockActual: { decrement: qty.toNumber() } },
+          data: { stockActual: fifoStock.toNumber() },
         });
       }
 
@@ -343,23 +604,20 @@ export class InventoryService {
     // Fetch all mutation sources in parallel
     const [purchases, sales, saleReturns, purchaseReturns, adjustments, transfers] =
       await Promise.all([
-        // Purchases IN
-        this.prisma.purchaseDetail.findMany({
-          where: {
-            productId: query.productId,
-            ...(hasDateFilter ? { createdAt: dateFilter } : {}),
-          },
-          select: {
-            id: true,
-            quantity: true,
-            purchasePrice: true,
-            createdAt: true,
-            purchaseHeader: {
-              select: { invoiceNumber: true, purchaseDate: true },
-            },
-          },
-          orderBy: { createdAt: 'asc' },
-        }),
+        // Purchases IN (exclude stock adjustment batches which have no purchaseHeader)
+        this.prisma.$queryRaw<
+          { id: string; quantity: string; purchase_price: string; created_at: Date; invoice_number: string; purchase_date: Date }[]
+        >`
+          SELECT pd.id, pd.quantity, pd.purchase_price, pd.created_at,
+                 ph.invoice_number, ph.purchase_date
+          FROM purchase_details pd
+          JOIN purchase_headers ph ON ph.id = pd.purchase_header_id
+          WHERE pd.product_id = ${query.productId}::uuid
+            AND pd.purchase_header_id IS NOT NULL
+            ${hasDateFilter && query.dateFrom ? Prisma.sql`AND pd.created_at >= ${new Date(query.dateFrom)}::timestamptz` : Prisma.empty}
+            ${hasDateFilter && query.dateTo ? Prisma.sql`AND pd.created_at <= ${new Date(query.dateTo)}::timestamptz` : Prisma.empty}
+          ORDER BY pd.created_at ASC
+        `,
         // Sales OUT
         this.prisma.saleDetail.findMany({
           where: {
@@ -454,9 +712,9 @@ export class InventoryService {
 
     for (const p of purchases) {
       mutations.push({
-        date: p.createdAt,
+        date: p.created_at,
         type: 'purchase',
-        reference: p.purchaseHeader.invoiceNumber,
+        reference: p.invoice_number,
         quantityIn: Number(p.quantity),
         quantityOut: 0,
       });
@@ -540,7 +798,7 @@ export class InventoryService {
   }
 
   // ====================================================================
-  // generateAdjustmentNumber — SA-YYYYMMDD-NNNN
+  // generateAdjustmentNumber — SA-YYMMDDNNNN (VB6 format)
   // ====================================================================
 
   private async generateAdjustmentNumber(
@@ -549,7 +807,7 @@ export class InventoryService {
   ): Promise<string> {
     const dateStr = adjustmentDate
       .toISOString()
-      .slice(0, 10)
+      .slice(2, 10)
       .replace(/-/g, '');
     const prefix = `SA-${dateStr}`;
 
@@ -561,14 +819,14 @@ export class InventoryService {
 
     let seq = 1;
     if (last) {
-      const lastSeq = parseInt(last.referenceNo.split('-').pop() || '0', 10);
+      const lastSeq = parseInt(last.referenceNo.slice(-4) || '0', 10);
       seq = lastSeq + 1;
     }
-    return `${prefix}-${seq.toString().padStart(4, '0')}`;
+    return `${prefix}${seq.toString().padStart(4, '0')}`;
   }
 
   // ====================================================================
-  // generateTransferNumber — TF-YYYYMMDD-NNNN
+  // generateTransferNumber — TF-YYMMDDNNNN (VB6 format)
   // ====================================================================
 
   private async generateTransferNumber(
@@ -577,7 +835,7 @@ export class InventoryService {
   ): Promise<string> {
     const dateStr = transferDate
       .toISOString()
-      .slice(0, 10)
+      .slice(2, 10)
       .replace(/-/g, '');
     const prefix = `TF-${dateStr}`;
 
@@ -589,9 +847,9 @@ export class InventoryService {
 
     let seq = 1;
     if (last) {
-      const lastSeq = parseInt(last.transferNumber.split('-').pop() || '0', 10);
+      const lastSeq = parseInt(last.transferNumber.slice(-4) || '0', 10);
       seq = lastSeq + 1;
     }
-    return `${prefix}-${seq.toString().padStart(4, '0')}`;
+    return `${prefix}${seq.toString().padStart(4, '0')}`;
   }
 }

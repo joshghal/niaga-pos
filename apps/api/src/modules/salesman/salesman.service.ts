@@ -128,6 +128,7 @@ export class SalesmanService {
         data: {
           code: dto.code,
           name: dto.name,
+          ...(dto.commissionRate !== undefined && { commissionRate: dto.commissionRate }),
         },
       });
 
@@ -168,6 +169,7 @@ export class SalesmanService {
           ...(dto.code && { code: dto.code }),
           ...(dto.name && { name: dto.name }),
           ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+          ...(dto.commissionRate !== undefined && { commissionRate: dto.commissionRate }),
         },
       });
 

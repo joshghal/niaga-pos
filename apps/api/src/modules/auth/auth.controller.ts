@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
@@ -124,6 +125,19 @@ export class AuthController {
     this.clearTokenCookies(res);
 
     return { message: 'Logout berhasil' };
+  }
+
+  // ------------------------------------------------------------------
+  // GET /api/auth/permissions
+  // ------------------------------------------------------------------
+  @Get('permissions')
+  async getPermissions(@CurrentUser('sub') userId: string) {
+    const permissions = await this.authService.getEffectivePermissions(userId);
+
+    return {
+      message: 'Izin efektif pengguna',
+      ...permissions,
+    };
   }
 
   // ====================================================================

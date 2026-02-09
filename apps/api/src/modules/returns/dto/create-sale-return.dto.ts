@@ -1,9 +1,9 @@
-import { IsString, IsNotEmpty, IsNumber, IsDateString, IsOptional, Min } from 'class-validator';
+import { IsString, IsNotEmpty, IsNumber, IsDateString, IsOptional, IsIn, Min } from 'class-validator';
 
 export class CreateSaleReturnDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'ID faktur penjualan tidak boleh kosong' })
-  saleHeaderId!: string;
+  saleHeaderId?: string;
 
   @IsDateString({}, { message: 'Tanggal retur harus berupa tanggal valid' })
   returnDate!: string;
@@ -19,4 +19,12 @@ export class CreateSaleReturnDto {
   @IsOptional()
   @IsString()
   purchaseDetailId?: string; // Optional: specific FIFO batch to restore to
+
+  @IsOptional()
+  @IsIn(['cash', 'points', 'deposit'], { message: 'Mode retur harus cash, points, atau deposit' })
+  returnMode?: 'cash' | 'points' | 'deposit';
+
+  @IsOptional()
+  @IsString()
+  customerId?: string; // Required for non-invoice return mode
 }

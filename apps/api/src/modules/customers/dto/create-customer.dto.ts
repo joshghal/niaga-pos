@@ -84,6 +84,15 @@ export class CreateCustomerDto {
   branch?: string;
 
   @IsOptional()
+  @IsBoolean({ message: 'isBranch harus berupa boolean' })
+  isBranch?: boolean;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Diskon default harus berupa angka' })
+  @Min(0, { message: 'Diskon default tidak boleh negatif' })
+  defaultDiscount?: number;
+
+  @IsOptional()
   @IsDateString({}, { message: 'Tanggal bergabung harus berupa format tanggal yang valid' })
   joinDate?: string;
 

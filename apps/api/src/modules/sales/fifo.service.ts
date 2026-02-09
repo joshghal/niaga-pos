@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SettingsService } from '../settings/settings.service';
 
 export interface FifoAllocation {
   purchaseDetailId: string;
@@ -19,7 +20,10 @@ export interface FifoResult {
 export class FifoService {
   private readonly logger = new Logger(FifoService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settingsService: SettingsService,
+  ) {}
 
   /**
    * Consume FIFO batches for a product within a Prisma interactive transaction.
@@ -38,12 +42,14 @@ export class FifoService {
   ): Promise<FifoResult> {
     // 1. Lock FIFO rows for this product -- other transactions WAIT here.
     //    This prevents the race condition that existed in the VB6 system.
+    // Fix 24: VB6 MdlPenjualan.bas:228 — only consume non-validated batches (validasi=false)
     const batches = await tx.$queryRaw`
       SELECT id, purchase_price, remaining,
              discount_1, discount_2, discount_3, discount_4, tax_pct
       FROM purchase_details
       WHERE product_id = ${productId}::uuid
         AND remaining > 0
+        AND is_validated = false
       ORDER BY purchase_date ASC, purchase_time ASC
       FOR UPDATE
     `;
@@ -51,6 +57,9 @@ export class FifoService {
     const allocations: FifoAllocation[] = [];
     let remainingToSell = new Decimal(quantityNeeded);
     let totalCost = new Decimal(0);
+
+    // A4: Read include_tax_in_cost setting once before the loop
+    const includeTax = await this.settingsService.getTypedValue<boolean>('include_tax_in_cost', true);
 
     for (const batch of batches as any[]) {
       if (remainingToSell.lte(0)) break;
@@ -84,15 +93,24 @@ export class FifoService {
         )
         .toDecimalPlaces(2);
 
+      // A4: Include tax in cost if setting is true
+      let finalCostPrice = costPrice;
+      if (includeTax) {
+        const taxPct = new Decimal(batch.tax_pct || 0);
+        if (taxPct.gt(0)) {
+          finalCostPrice = costPrice.mul(new Decimal(1).plus(taxPct.div(100))).toDecimalPlaces(2);
+        }
+      }
+
       allocations.push({
         purchaseDetailId: batch.id,
         productId,
         quantity: consumed,
-        costPrice,
+        costPrice: finalCostPrice,
         purchasePrice: new Decimal(batch.purchase_price),
       });
 
-      totalCost = totalCost.plus(costPrice.mul(consumed));
+      totalCost = totalCost.plus(finalCostPrice.mul(consumed));
 
       // Deduct from batch
       const newRemaining = batchRemaining.minus(consumed);
@@ -111,6 +129,21 @@ export class FifoService {
       );
     }
 
+    // E1: Reconcile product stock from FIFO sums
+    // Fix 24: Only count non-validated batches in stock reconciliation
+    const stockSum = await tx.$queryRaw`
+      SELECT COALESCE(SUM(remaining), 0) as total_remaining
+      FROM purchase_details
+      WHERE product_id = ${productId}::uuid
+        AND remaining > 0
+        AND is_validated = false
+    `;
+    const fifoStock = new Decimal((stockSum as any[])[0]?.total_remaining ?? 0);
+    await tx.product.update({
+      where: { id: productId },
+      data: { stockActual: fifoStock.toNumber() },
+    });
+
     return { allocations, totalCost };
   }
 
@@ -123,10 +156,32 @@ export class FifoService {
     purchaseDetailId: string,
     quantityToRestore: Decimal,
   ): Promise<void> {
+    const detail = await tx.purchaseDetail.findUnique({
+      where: { id: purchaseDetailId },
+      select: { productId: true },
+    });
+
     await tx.$executeRaw`
       UPDATE purchase_details
       SET remaining = remaining + ${quantityToRestore.toNumber()}
       WHERE id = ${purchaseDetailId}::uuid
     `;
+
+    // E1: Reconcile stock after reversal
+    // Fix 24: Only count non-validated batches in stock reconciliation
+    if (detail) {
+      const stockSum = await tx.$queryRaw`
+        SELECT COALESCE(SUM(remaining), 0) as total_remaining
+        FROM purchase_details
+        WHERE product_id = ${detail.productId}::uuid
+          AND remaining > 0
+          AND is_validated = false
+      `;
+      const fifoStock = new Decimal((stockSum as any[])[0]?.total_remaining ?? 0);
+      await tx.product.update({
+        where: { id: detail.productId },
+        data: { stockActual: fifoStock.toNumber() },
+      });
+    }
   }
 }

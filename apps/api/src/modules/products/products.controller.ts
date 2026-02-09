@@ -18,6 +18,7 @@ import { CreateProductDto, ProductPriceDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { QueryProductDto } from './dto/query-product.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ParseUuidPipe } from '../../common/pipes/parse-uuid.pipe';
 import { IsArray, IsNotEmpty, IsString, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -49,8 +50,11 @@ export class ProductsController {
   // GET /api/products — paginated list (all authenticated users)
   // ------------------------------------------------------------------
   @Get()
-  async findAll(@Query() query: QueryProductDto) {
-    return this.productsService.findAll(query);
+  async findAll(
+    @Query() query: QueryProductDto,
+    @CurrentUser('role') userRole: string,
+  ) {
+    return this.productsService.findAll(query, userRole);
   }
 
   // ------------------------------------------------------------------
@@ -74,8 +78,11 @@ export class ProductsController {
   // GET /api/products/:id — single product detail
   // ------------------------------------------------------------------
   @Get(':id')
-  async findOne(@Param('id', ParseUuidPipe) id: string) {
-    const product = await this.productsService.findOne(id);
+  async findOne(
+    @Param('id', ParseUuidPipe) id: string,
+    @CurrentUser('role') userRole: string,
+  ) {
+    const product = await this.productsService.findOne(id, userRole);
 
     return {
       data: product,

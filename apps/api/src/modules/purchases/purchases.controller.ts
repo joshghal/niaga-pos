@@ -5,7 +5,9 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
@@ -57,6 +59,43 @@ export class PurchasesController {
     return {
       message: 'Pembelian berhasil ditambahkan',
       data: purchase,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // PUT /api/purchases/:id — koreksi / correction (admin, super_admin)
+  // VB6 HpsFaktur: deletes old purchase completely, re-inserts corrected
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Put(':id')
+  async update(
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: CreatePurchaseDto,
+    @CurrentUser('fullName') operator: string,
+  ) {
+    const purchase = await this.purchasesService.updatePurchase(id, dto, operator);
+
+    return {
+      message: 'Pembelian berhasil dikoreksi',
+      data: purchase,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // PATCH /api/purchases/:id/details/:detailId/validate — validate detail
+  // DEV-PUR-09: supervisor confirmation before inventory is permanent
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Patch(':id/details/:detailId/validate')
+  async validateDetail(
+    @Param('id', ParseUuidPipe) id: string,
+    @Param('detailId', ParseUuidPipe) detailId: string,
+  ) {
+    const detail = await this.purchasesService.validateDetail(id, detailId);
+
+    return {
+      message: 'Detail pembelian berhasil divalidasi',
+      data: detail,
     };
   }
 }

@@ -28,8 +28,11 @@ export class InventoryController {
   // ------------------------------------------------------------------
   @Roles(UserRole.admin, UserRole.super_admin, UserRole.warehouse)
   @Get('adjustments')
-  async findStockAdjustments(@Query() query: QueryStockAdjustmentDto) {
-    return this.inventoryService.findStockAdjustments(query);
+  async findStockAdjustments(
+    @Query() query: QueryStockAdjustmentDto,
+    @CurrentUser('role') userRole: string,
+  ) {
+    return this.inventoryService.findStockAdjustments(query, userRole);
   }
 
   // ------------------------------------------------------------------

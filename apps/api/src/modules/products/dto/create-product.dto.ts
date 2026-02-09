@@ -23,6 +23,11 @@ export class ProductPriceDto {
   @IsNumber({}, { message: 'Harga jual harus berupa angka' })
   @Min(0, { message: 'Harga jual tidak boleh negatif' })
   sellPrice!: number;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Minimal qty harus berupa angka' })
+  @Min(0, { message: 'Minimal qty tidak boleh negatif' })
+  minQuantity?: number;
 }
 
 /**
@@ -120,6 +125,11 @@ export class CreateProductDto {
   @IsNumber({}, { message: 'Jumlah per pack harus berupa angka' })
   @Min(0, { message: 'Jumlah per pack tidak boleh negatif' })
   packQuantity?: number;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Diskon default harus berupa angka' })
+  @Min(0, { message: 'Diskon default tidak boleh negatif' })
+  defaultDiscount?: number;
 
   @IsOptional()
   @IsString({ message: 'URL gambar harus berupa teks' })

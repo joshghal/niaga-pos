@@ -88,6 +88,8 @@ CREATE TABLE "products" (
     "is_service" BOOLEAN NOT NULL DEFAULT false,
     "parent_product_code" VARCHAR(50),
     "pack_quantity" DECIMAL(18,4) NOT NULL DEFAULT 1,
+    "default_discount" DECIMAL(5,2) NOT NULL DEFAULT 0,
+    "default_supplier_id" UUID,
     "is_active" BOOLEAN NOT NULL DEFAULT true,
     "image_url" TEXT,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -102,6 +104,7 @@ CREATE TABLE "product_prices" (
     "product_id" UUID NOT NULL,
     "price_level" SMALLINT NOT NULL,
     "sell_price" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "min_quantity" DECIMAL(18,4) NOT NULL DEFAULT 0,
 
     CONSTRAINT "product_prices_pkey" PRIMARY KEY ("id")
 );
@@ -132,6 +135,9 @@ CREATE TABLE "customers" (
     "credit_term_days" INTEGER NOT NULL DEFAULT 0,
     "exclude_points" BOOLEAN NOT NULL DEFAULT false,
     "branch" VARCHAR(100),
+    "is_branch" BOOLEAN NOT NULL DEFAULT false,
+    "notes" TEXT,
+    "default_discount" DECIMAL(5,2) NOT NULL DEFAULT 0,
     "join_date" DATE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "is_active" BOOLEAN NOT NULL DEFAULT true,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -148,6 +154,8 @@ CREATE TABLE "suppliers" (
     "address" TEXT,
     "phone" VARCHAR(50),
     "contact_person" VARCHAR(200),
+    "notes" TEXT,
+    "bank_account" VARCHAR(100),
     "credit_term_days" INTEGER NOT NULL DEFAULT 0,
     "total_purchases" DECIMAL(18,2) NOT NULL DEFAULT 0,
     "outstanding_ap" DECIMAL(18,2) NOT NULL DEFAULT 0,
@@ -163,6 +171,7 @@ CREATE TABLE "salesman" (
     "id" UUID NOT NULL,
     "code" VARCHAR(50) NOT NULL,
     "name" VARCHAR(200) NOT NULL,
+    "commission_rate" DECIMAL(5,2) NOT NULL DEFAULT 0,
     "is_active" BOOLEAN NOT NULL DEFAULT true,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -197,7 +206,7 @@ CREATE TABLE "purchase_headers" (
 -- CreateTable
 CREATE TABLE "purchase_details" (
     "id" UUID NOT NULL,
-    "purchase_header_id" UUID NOT NULL,
+    "purchase_header_id" UUID,
     "product_id" UUID NOT NULL,
     "purchase_price" DECIMAL(18,2) NOT NULL,
     "quantity" DECIMAL(18,4) NOT NULL,
@@ -262,6 +271,7 @@ CREATE TABLE "sale_details" (
     "tax_pct" DECIMAL(5,2) NOT NULL DEFAULT 0,
     "commission" DECIMAL(18,2) NOT NULL DEFAULT 0,
     "is_promo" BOOLEAN NOT NULL DEFAULT false,
+    "return_qty" INTEGER NOT NULL DEFAULT 0,
     "store_id" UUID,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -272,7 +282,7 @@ CREATE TABLE "sale_details" (
 CREATE TABLE "sale_returns" (
     "id" UUID NOT NULL,
     "return_number" VARCHAR(50) NOT NULL,
-    "sale_header_id" UUID NOT NULL,
+    "sale_header_id" UUID,
     "return_date" DATE NOT NULL,
     "product_id" UUID NOT NULL,
     "quantity" DECIMAL(18,4) NOT NULL,
@@ -290,7 +300,7 @@ CREATE TABLE "sale_returns" (
 CREATE TABLE "purchase_returns" (
     "id" UUID NOT NULL,
     "return_number" VARCHAR(50) NOT NULL,
-    "purchase_header_id" UUID NOT NULL,
+    "purchase_header_id" UUID,
     "return_date" DATE NOT NULL,
     "product_id" UUID NOT NULL,
     "supplier_id" UUID NOT NULL,
@@ -343,6 +353,7 @@ CREATE TABLE "payable_payments" (
     "purchase_header_id" UUID NOT NULL,
     "payment_date" DATE NOT NULL,
     "amount" DECIMAL(18,2) NOT NULL,
+    "payment_method" VARCHAR(50),
     "operator" VARCHAR(100) NOT NULL,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -390,6 +401,7 @@ CREATE TABLE "operational_expenses" (
     "description" TEXT NOT NULL,
     "amount" DECIMAL(18,2) NOT NULL,
     "category" VARCHAR(100),
+    "has_kas_entry" BOOLEAN NOT NULL DEFAULT false,
     "operator" VARCHAR(100) NOT NULL,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -478,6 +490,7 @@ CREATE TABLE "commission_payments" (
     "id" UUID NOT NULL,
     "payment_date" DATE NOT NULL,
     "salesman_id" UUID NOT NULL,
+    "sale_header_id" UUID,
     "amount" DECIMAL(18,2) NOT NULL,
     "operator" VARCHAR(100) NOT NULL,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -503,6 +516,8 @@ CREATE TABLE "point_redemptions" (
     "redemption_date" DATE NOT NULL,
     "redemption_time" TIME,
     "points_redeemed" DECIMAL(18,2) NOT NULL,
+    "balance_before" INTEGER NOT NULL DEFAULT 0,
+    "balance_after" INTEGER NOT NULL DEFAULT 0,
     "notes" TEXT,
     "operator" VARCHAR(100) NOT NULL,
     "is_cancelled" BOOLEAN NOT NULL DEFAULT false,
@@ -732,6 +747,12 @@ CREATE INDEX "cash_transactions_transaction_date_idx" ON "cash_transactions"("tr
 CREATE UNIQUE INDEX "transfer_headers_transfer_number_key" ON "transfer_headers"("transfer_number");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "receivable_giros_giro_number_key" ON "receivable_giros"("giro_number");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "payable_giros_giro_number_key" ON "payable_giros"("giro_number");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "point_balances_customer_id_key" ON "point_balances"("customer_id");
 
 -- CreateIndex
@@ -810,7 +831,7 @@ ALTER TABLE "sale_details" ADD CONSTRAINT "sale_details_product_id_fkey" FOREIGN
 ALTER TABLE "sale_details" ADD CONSTRAINT "sale_details_store_id_fkey" FOREIGN KEY ("store_id") REFERENCES "stores"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "sale_returns" ADD CONSTRAINT "sale_returns_sale_header_id_fkey" FOREIGN KEY ("sale_header_id") REFERENCES "sale_headers"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "sale_returns" ADD CONSTRAINT "sale_returns_sale_header_id_fkey" FOREIGN KEY ("sale_header_id") REFERENCES "sale_headers"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "sale_returns" ADD CONSTRAINT "sale_returns_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -819,7 +840,7 @@ ALTER TABLE "sale_returns" ADD CONSTRAINT "sale_returns_product_id_fkey" FOREIGN
 ALTER TABLE "sale_returns" ADD CONSTRAINT "sale_returns_purchase_detail_id_fkey" FOREIGN KEY ("purchase_detail_id") REFERENCES "purchase_details"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "purchase_returns" ADD CONSTRAINT "purchase_returns_purchase_header_id_fkey" FOREIGN KEY ("purchase_header_id") REFERENCES "purchase_headers"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "purchase_returns" ADD CONSTRAINT "purchase_returns_purchase_header_id_fkey" FOREIGN KEY ("purchase_header_id") REFERENCES "purchase_headers"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "purchase_returns" ADD CONSTRAINT "purchase_returns_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -862,6 +883,9 @@ ALTER TABLE "customer_deposits" ADD CONSTRAINT "customer_deposits_customer_id_fk
 
 -- AddForeignKey
 ALTER TABLE "commission_payments" ADD CONSTRAINT "commission_payments_salesman_id_fkey" FOREIGN KEY ("salesman_id") REFERENCES "salesman"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "commission_payments" ADD CONSTRAINT "commission_payments_sale_header_id_fkey" FOREIGN KEY ("sale_header_id") REFERENCES "sale_headers"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "point_balances" ADD CONSTRAINT "point_balances_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "customers"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -30,7 +31,7 @@ export class CustomersService {
   // ------------------------------------------------------------------
   // findAll — paginated list with search & filter
   // ------------------------------------------------------------------
-  async findAll(query: QueryCustomerDto): Promise<PaginatedResult<any>> {
+  async findAll(query: QueryCustomerDto, userRole?: string): Promise<PaginatedResult<any>> {
     const {
       page = 1,
       limit = 20,
@@ -71,8 +72,13 @@ export class CustomersService {
 
     const totalPages = Math.ceil(total / limit);
 
+    // DEV-CUST-06: Strip financial fields for non-admin users
+    const strippedData = this.isAdminRole(userRole)
+      ? data
+      : data.map((c) => this.stripCustomerFinancialFields(c));
+
     return {
-      data,
+      data: strippedData,
       meta: {
         total,
         page,
@@ -85,7 +91,7 @@ export class CustomersService {
   // ------------------------------------------------------------------
   // findOne — single customer with financial summary
   // ------------------------------------------------------------------
-  async findOne(id: string) {
+  async findOne(id: string, userRole?: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { id },
       include: {
@@ -99,7 +105,7 @@ export class CustomersService {
       );
     }
 
-    return {
+    const result = {
       ...customer,
       financialSummary: {
         outstandingAr: customer.outstandingAr,
@@ -109,6 +115,13 @@ export class CustomersService {
         pointBalance: customer.pointBalance?.balance ?? 0,
       },
     };
+
+    // DEV-CUST-06: Strip financial fields for non-admin users
+    if (!this.isAdminRole(userRole)) {
+      return this.stripCustomerFinancialFields(result);
+    }
+
+    return result;
   }
 
   // ------------------------------------------------------------------
@@ -141,6 +154,7 @@ export class CustomersService {
       creditTermDays: dto.creditTermDays,
       excludePoints: dto.excludePoints,
       branch: dto.branch,
+      defaultDiscount: dto.defaultDiscount,
       joinDate: dto.joinDate ? new Date(dto.joinDate) : undefined,
       isActive: dto.isActive,
     };
@@ -160,6 +174,14 @@ export class CustomersService {
     if (!existing) {
       throw new NotFoundException(
         `Pelanggan dengan ID ${id} tidak ditemukan`,
+      );
+    }
+
+    // DEV-CUST-05: Block changing the code of UMUM customer
+    // VB6 ref: FrmPelanggan.frm:1324-1330
+    if (existing.code === 'UMUM' && dto.code && dto.code !== 'UMUM') {
+      throw new BadRequestException(
+        'Kode pelanggan UMUM tidak dapat diubah',
       );
     }
 
@@ -203,6 +225,24 @@ export class CustomersService {
     if (!customer) {
       throw new NotFoundException(
         `Pelanggan dengan ID ${id} tidak ditemukan`,
+      );
+    }
+
+    // DEV-CUST-05: Block deletion of UMUM customer
+    // VB6 ref: FrmPelanggan.frm:1324-1330
+    if (customer.code === 'UMUM') {
+      throw new BadRequestException(
+        'Pelanggan UMUM tidak dapat dihapus',
+      );
+    }
+
+    // DEV-CUST-02: Block deletion if customer has any sales history
+    const salesCount = await this.prisma.saleHeader.count({
+      where: { customerId: id },
+    });
+    if (salesCount > 0) {
+      throw new ConflictException(
+        `Pelanggan '${customer.name}' tidak dapat dihapus karena memiliki ${salesCount} transaksi penjualan`,
       );
     }
 
@@ -271,5 +311,25 @@ export class CustomersService {
         totalPages,
       },
     };
+  }
+
+  // ------------------------------------------------------------------
+  // Helpers — role-based field stripping (DEV-CUST-06)
+  // ------------------------------------------------------------------
+
+  private isAdminRole(role?: string): boolean {
+    return role === 'admin' || role === 'super_admin';
+  }
+
+  private stripCustomerFinancialFields(customer: any): any {
+    const {
+      outstandingAr,
+      creditLimit,
+      depositBalance,
+      totalPurchases,
+      financialSummary,
+      ...rest
+    } = customer;
+    return rest;
   }
 }

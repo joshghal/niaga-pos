@@ -29,7 +29,7 @@ export class SuppliersService {
   /**
    * Get paginated list of suppliers with optional filters.
    */
-  async findAll(query: QuerySupplierDto): Promise<PaginatedResult<any>> {
+  async findAll(query: QuerySupplierDto, userRole?: string): Promise<PaginatedResult<any>> {
     const { page = 1, limit = 20, search, isActive, sortBy = 'name', sortOrder = 'asc' } = query;
 
     const skip = (page - 1) * limit;
@@ -75,8 +75,13 @@ export class SuppliersService {
 
     const totalPages = Math.ceil(total / limit);
 
+    // DEV-SUP-02: Strip financial fields for non-admin users
+    const strippedData = this.isAdminRole(userRole)
+      ? data
+      : data.map((s) => this.stripSupplierFinancialFields(s));
+
     return {
-      data,
+      data: strippedData,
       meta: {
         total,
         page,
@@ -89,7 +94,7 @@ export class SuppliersService {
   /**
    * Get a single supplier by ID, including outstanding AP.
    */
-  async findOne(id: string): Promise<any> {
+  async findOne(id: string, userRole?: string): Promise<any> {
     const supplier = await this.prisma.supplier.findUnique({
       where: { id },
       select: {
@@ -110,6 +115,11 @@ export class SuppliersService {
 
     if (!supplier) {
       throw new NotFoundException('Supplier tidak ditemukan');
+    }
+
+    // DEV-SUP-02: Strip financial fields for non-admin users
+    if (!this.isAdminRole(userRole)) {
+      return this.stripSupplierFinancialFields(supplier);
     }
 
     return supplier;
@@ -237,5 +247,18 @@ export class SuppliersService {
       where: { id },
       data: { isActive: false },
     });
+  }
+
+  // ------------------------------------------------------------------
+  // Helpers — role-based field stripping (DEV-SUP-02)
+  // ------------------------------------------------------------------
+
+  private isAdminRole(role?: string): boolean {
+    return role === 'admin' || role === 'super_admin';
+  }
+
+  private stripSupplierFinancialFields(supplier: any): any {
+    const { outstandingAp, totalPurchases, ...rest } = supplier;
+    return rest;
   }
 }

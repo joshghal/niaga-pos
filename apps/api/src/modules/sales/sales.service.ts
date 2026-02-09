@@ -8,6 +8,10 @@ import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 import { PrismaService } from '../../prisma/prisma.service';
 import { FifoService } from './fifo.service';
+import { FinanceService } from '../finance/finance.service';
+import { SettingsService } from '../settings/settings.service';
+import { LoyaltyService } from '../loyalty/loyalty.service';
+import { PackagingService } from '../products/packaging.service';
 import { CreateSaleDto } from './dto/create-sale.dto';
 import { QuerySaleDto } from './dto/query-sale.dto';
 
@@ -28,6 +32,10 @@ export class SalesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly fifoService: FifoService,
+    private readonly financeService: FinanceService,
+    private readonly settingsService: SettingsService,
+    private readonly loyaltyService: LoyaltyService,
+    private readonly packagingService: PackagingService,
   ) {}
 
   // ====================================================================
@@ -57,7 +65,14 @@ export class SalesService {
       }
     }
 
-    // Validate salesman if provided
+    // DEV-CUST-03: Customer defaultDiscount — applied to items without explicit discount
+    const customerDefaultDiscount = customer
+      ? new Decimal(customer.defaultDiscount ?? 0)
+      : new Decimal(0);
+
+    // Validate salesman if provided — VB6: MdlPenjualan.bas line 106
+    // SaleHeader.commission stores salesman's rate (TTKomisi), not sum of products
+    let salesmanCommissionRate = new Decimal(0);
     if (dto.salesmanId) {
       const salesman = await this.prisma.salesman.findUnique({
         where: { id: dto.salesmanId },
@@ -67,6 +82,7 @@ export class SalesService {
           `Salesman dengan ID ${dto.salesmanId} tidak ditemukan`,
         );
       }
+      salesmanCommissionRate = new Decimal(salesman.commissionRate);
     }
 
     // Validate all products exist and are active
@@ -79,6 +95,8 @@ export class SalesService {
         name: true,
         isActive: true,
         commission: true,
+        isService: true,
+        purchasePrice: true,
       },
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
@@ -109,21 +127,33 @@ export class SalesService {
           'Pelanggan UMUM tidak bisa melakukan transaksi kredit',
         );
       }
-      if (customer && Number(customer.creditLimit) > 0) {
-        let estimatedTotal = new Decimal(0);
-        for (const item of dto.items) {
-          let lineTotal = new Decimal(item.sellPrice).mul(
-            new Decimal(item.quantity),
+
+      // DEV-SALE-05: Reject kredit when DP >= estimated total
+      let estimatedTotal = new Decimal(0);
+      for (const item of dto.items) {
+        let lineTotal = new Decimal(item.sellPrice).mul(
+          new Decimal(item.quantity),
+        );
+        // DEV-CUST-03: Apply customer defaultDiscount in estimate too
+        const effDiscount = (item.discountPct && item.discountPct > 0)
+          ? new Decimal(item.discountPct)
+          : customerDefaultDiscount;
+        if (effDiscount.gt(0)) {
+          lineTotal = lineTotal.mul(
+            new Decimal(1).minus(effDiscount.div(100)),
           );
-          if (item.discountPct && item.discountPct > 0) {
-            lineTotal = lineTotal.mul(
-              new Decimal(1).minus(new Decimal(item.discountPct).div(100)),
-            );
-          }
-          estimatedTotal = estimatedTotal.plus(lineTotal);
         }
+        estimatedTotal = estimatedTotal.plus(lineTotal);
+      }
+      const dp = new Decimal(dto.downPayment ?? 0);
+      if (dp.gte(estimatedTotal)) {
+        throw new BadRequestException(
+          'DP tidak boleh lebih besar atau sama dengan total untuk pembayaran kredit',
+        );
+      }
+
+      if (customer && Number(customer.creditLimit) > 0) {
         const currentAr = new Decimal(customer.outstandingAr);
-        const dp = new Decimal(dto.downPayment ?? 0);
         if (
           currentAr
             .plus(estimatedTotal)
@@ -138,8 +168,8 @@ export class SalesService {
     }
 
     const saleDate = new Date(dto.saleDate);
-    const headerDiscount = new Decimal(dto.discount ?? 0);
-    const headerTaxRate = new Decimal(dto.taxRate ?? 0);
+    const headerDiscount = new Decimal(0); // DEV-SALE-16: VB6 only has item-level discount
+    const headerTaxRate = new Decimal(0);  // DEV-SALE-16: VB6 only has item-level tax
     const downPayment = new Decimal(dto.downPayment ?? 0);
 
     return this.prisma.$transaction(
@@ -149,14 +179,78 @@ export class SalesService {
 
         // Process each item through FIFO
         let subtotal = new Decimal(0);
-        let totalCommission = new Decimal(0);
         const allSaleDetails: any[] = [];
 
         for (const item of dto.items) {
           const qty = new Decimal(item.quantity);
           const sellPrice = new Decimal(item.sellPrice);
-          const discountPct = new Decimal(item.discountPct ?? 0);
+          // DEV-CUST-03: Use customer defaultDiscount when item has no explicit discount
+          const itemDiscount = new Decimal(item.discountPct ?? 0);
+          const discountPct = itemDiscount.gt(0)
+            ? itemDiscount
+            : customerDefaultDiscount;
           const taxPct = new Decimal(item.taxPct ?? 0);
+          const product = productMap.get(item.productId);
+
+          // DEV-SALE-01: Service items (Jasa) skip FIFO — VB6: MdlPenjualan.bas:128-138
+          if (product?.isService) {
+            // Calculate line subtotal
+            let lineTotal = sellPrice.mul(qty);
+            if (discountPct.gt(0)) {
+              lineTotal = lineTotal.mul(
+                new Decimal(1).minus(discountPct.div(100)),
+              );
+            }
+            if (taxPct.gt(0)) {
+              lineTotal = lineTotal.mul(
+                new Decimal(1).plus(taxPct.div(100)),
+              );
+            }
+            subtotal = subtotal.plus(lineTotal);
+
+            // A8: Promo validation for service items
+            let isPromo = item.isPromo ?? false;
+            if (isPromo) {
+              const promo = await tx.promotion.findFirst({
+                where: {
+                  productId: item.productId,
+                  isActive: true,
+                  startDate: { lte: saleDate },
+                  endDate: { gte: saleDate },
+                },
+              });
+              if (!promo) {
+                isPromo = false;
+              }
+            }
+
+            // Service items: costPrice from product.purchasePrice, no FIFO allocation
+            const serviceCost = new Decimal(product.purchasePrice);
+            allSaleDetails.push({
+              purchaseDetailId: null,
+              productId: item.productId,
+              costPrice: serviceCost.toDecimalPlaces(2).toNumber(),
+              sellPrice: sellPrice.toNumber(),
+              quantity: qty.toNumber(),
+              discountPct: discountPct.toNumber(),
+              taxPct: taxPct.toNumber(),
+              commission: new Decimal(product.commission || 0)
+                .mul(qty)
+                .toDecimalPlaces(2)
+                .toNumber(),
+              isPromo,
+            });
+            continue; // skip to next item
+          }
+
+          // E2: Attempt packaging conversion if stock insufficient
+          const currentProduct = await tx.product.findUnique({
+            where: { id: item.productId },
+            select: { stockActual: true },
+          });
+          if (currentProduct && new Decimal(currentProduct.stockActual).lt(qty)) {
+            await this.packagingService.convertPackaging(tx, item.productId, qty);
+          }
 
           // FIFO consumption
           const fifoResult = await this.fifoService.consumeFifo(
@@ -179,12 +273,24 @@ export class SalesService {
           }
           subtotal = subtotal.plus(lineTotal);
 
-          // Calculate commission from product
-          const product = productMap.get(item.productId);
-          const itemCommission = product
-            ? new Decimal(product.commission || 0).mul(qty)
-            : new Decimal(0);
-          totalCommission = totalCommission.plus(itemCommission);
+          // A8: Commission — VB6: commission is always product.commission * qty
+          // regardless of promo status (MdlPenjualan.bas lines 162-174)
+          let isPromo = item.isPromo ?? false;
+
+          if (isPromo) {
+            // Validate against Promotion table — promo only marks for point calc
+            const promo = await tx.promotion.findFirst({
+              where: {
+                productId: item.productId,
+                isActive: true,
+                startDate: { lte: saleDate },
+                endDate: { gte: saleDate },
+              },
+            });
+            if (!promo) {
+              isPromo = false; // no valid promo, reset flag
+            }
+          }
 
           // Create sale_details (one per FIFO allocation)
           for (const alloc of fifoResult.allocations) {
@@ -202,17 +308,11 @@ export class SalesService {
                     .toDecimalPlaces(2)
                     .toNumber()
                 : 0,
-              isPromo: item.isPromo ?? false,
+              isPromo,
             });
           }
 
-          // Update product stock
-          await tx.product.update({
-            where: { id: item.productId },
-            data: {
-              stockActual: { decrement: qty.toNumber() },
-            },
-          });
+          // E1: stockActual is reconciled by consumeFifo (FIFO sums)
         }
 
         // Apply header-level discount
@@ -229,8 +329,36 @@ export class SalesService {
           );
         }
 
-        const settlement =
-          dto.paymentType === 'kredit' ? 'belum_lunas' : 'lunas';
+        // A1: Settlement based on effective payment vs total
+        // Non-kredit payments (tunai, card, transfer) pay full amount
+        // Kredit: only downPayment is paid upfront
+        const nonKredit = ['tunai', 'credit_card', 'debit_card', 'transfer'];
+        const effectivePayment = nonKredit.includes(dto.paymentType)
+          ? total // full payment
+          : downPayment; // only DP for kredit
+        const settlement = total.minus(effectivePayment).lte(0) ? 'lunas' : 'belum_lunas';
+
+        // A7: Compose notes — VB6: MdlPenjualan.bas lines 58-73
+        // credit_card/debit_card: CardNo/AmountPaid/Notes
+        // transfer: AmountPaid/Notes
+        let composedNotes = dto.notes ?? null;
+        if (['credit_card', 'debit_card'].includes(dto.paymentType)) {
+          const parts = [dto.cardNumber, total.toDecimalPlaces(2).toString(), dto.notes].filter(Boolean);
+          composedNotes = parts.join('/') || null;
+        } else if (dto.paymentType === 'transfer') {
+          const parts = [total.toDecimalPlaces(2).toString(), dto.notes].filter(Boolean);
+          composedNotes = parts.join('/') || null;
+        }
+
+        // DEV-SALE-02: Capture customer AR balance at time of sale
+        // When a tunai sale is made for a customer with outstanding AR, append AR info to notes
+        if (customer && dto.paymentType === 'tunai') {
+          const customerAr = new Decimal(customer.outstandingAr);
+          if (customerAr.gt(0)) {
+            const arTag = `[AR: Rp ${customerAr.toDecimalPlaces(0).toString()}]`;
+            composedNotes = composedNotes ? `${composedNotes} ${arTag}` : arTag;
+          }
+        }
 
         // Create sale header
         const header = await tx.saleHeader.create({
@@ -248,10 +376,10 @@ export class SalesService {
             operator,
             taxRate: headerTaxRate.toDecimalPlaces(2).toNumber(),
             discount: headerDiscount.toDecimalPlaces(2).toNumber(),
-            commission: totalCommission.toDecimalPlaces(2).toNumber(),
+            commission: salesmanCommissionRate.toDecimalPlaces(2).toNumber(),
             cardNumber: dto.cardNumber ?? null,
-            totalPaid: dto.totalPaid ?? total.toDecimalPlaces(2).toNumber(),
-            notes: dto.notes ?? null,
+            totalPaid: effectivePayment.toDecimalPlaces(2).toNumber(),
+            notes: composedNotes,
           },
         });
 
@@ -285,6 +413,63 @@ export class SalesService {
             where: { id: dto.customerId },
             data: updateData,
           });
+        }
+
+        // A2: Auto Kas posting — VB6: MdlPenjualan.bas lines 237-251
+        // Only kredit with DP posts kas masuk for DP amount
+        // Only tunai posts kas masuk for total amount
+        // credit_card/debit_card/transfer do NOT post to cash book
+        if (dto.paymentType === 'kredit' && downPayment.gt(0)) {
+          await this.financeService.createCashEntryInTx(tx, {
+            date: saleDate,
+            direction: 'masuk',
+            amount: downPayment.toDecimalPlaces(2).toNumber(),
+            description: `Uang muka dari ${invoiceNumber}`,
+            operator,
+            referenceType: 'sale',
+            referenceId: header.id,
+          });
+        }
+        if (dto.paymentType === 'tunai') {
+          await this.financeService.createCashEntryInTx(tx, {
+            date: saleDate,
+            direction: 'masuk',
+            amount: total.toDecimalPlaces(2).toNumber(),
+            description: `Penjualan dari ${invoiceNumber}`,
+            operator,
+            referenceType: 'sale',
+            referenceId: header.id,
+          });
+        }
+
+        // A3: Loyalty points
+        if (dto.customerId) {
+          const detailTotals: Array<{ productId: string; total: number; quantity: number }> = [];
+          for (const item of dto.items) {
+            let lineTotal = new Decimal(item.sellPrice).mul(new Decimal(item.quantity));
+            // DEV-CUST-03: Apply customer defaultDiscount in loyalty calculation too
+            const effDiscLoyalty = (item.discountPct && item.discountPct > 0)
+              ? new Decimal(item.discountPct)
+              : customerDefaultDiscount;
+            if (effDiscLoyalty.gt(0)) {
+              lineTotal = lineTotal.mul(new Decimal(1).minus(effDiscLoyalty.div(100)));
+            }
+            detailTotals.push({ productId: item.productId, total: lineTotal.toNumber(), quantity: item.quantity });
+          }
+          const pointsEarned = await this.loyaltyService.calculatePointsForSale(
+            tx,
+            dto.customerId,
+            detailTotals,
+            saleDate,
+            dto.paymentType,
+            this.settingsService,
+          );
+          if (pointsEarned > 0) {
+            await tx.saleHeader.update({
+              where: { id: header.id },
+              data: { pointsEarned },
+            });
+          }
         }
 
         this.logger.log(
@@ -503,14 +688,7 @@ export class SalesService {
               new Decimal(detail.quantity),
             );
           }
-
-          // Restore product stock
-          await tx.product.update({
-            where: { id: detail.productId },
-            data: {
-              stockActual: { increment: Number(detail.quantity) },
-            },
-          });
+          // E1: stockActual is reconciled by reverseFifo (FIFO sums)
         }
 
         // If was kredit, reduce customer AR
@@ -550,6 +728,11 @@ export class SalesService {
           },
         });
 
+        // VB6: FrmPenjualan.frm line 6065 — delete all kas records for this invoice
+        await tx.cashTransaction.deleteMany({
+          where: { referenceType: 'sale', referenceId: sale.id },
+        });
+
         this.logger.log(
           `Penjualan ${sale.invoiceNumber} dibatalkan oleh ${operator}: ${reason}`,
         );
@@ -564,15 +747,17 @@ export class SalesService {
   }
 
   // ====================================================================
-  // generateInvoiceNumber — FJ-YYYYMMDD-NNNN
+  // generateInvoiceNumber — FJ-YYMMDDNNNN (VB6: 2-digit year, no extra hyphen)
   // ====================================================================
 
   private async generateInvoiceNumber(
     tx: any,
     saleDate: Date,
   ): Promise<string> {
-    const dateStr = saleDate.toISOString().slice(0, 10).replace(/-/g, '');
-    const prefix = `FJ-${dateStr}`;
+    const dateStr = saleDate.toISOString().slice(2, 10).replace(/-/g, '');
+    // A6: Configurable invoice prefix
+    const prefixSetting = await this.settingsService.getValue('prefix_sale_invoice', 'FJ');
+    const prefix = `${prefixSetting}-${dateStr}`;
 
     const lastSale = await tx.saleHeader.findFirst({
       where: {
@@ -585,12 +770,12 @@ export class SalesService {
     let seq = 1;
     if (lastSale) {
       const lastSeq = parseInt(
-        lastSale.invoiceNumber.split('-').pop() || '0',
+        lastSale.invoiceNumber.slice(-4) || '0',
         10,
       );
       seq = lastSeq + 1;
     }
 
-    return `${prefix}-${seq.toString().padStart(4, '0')}`;
+    return `${prefix}${seq.toString().padStart(4, '0')}`;
   }
 }

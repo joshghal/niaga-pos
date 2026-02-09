@@ -503,6 +503,178 @@ export async function seed() {
           valueType: 'string',
         },
       }),
+      // Phase 4.5 — new settings
+      tx.setting.create({
+        data: {
+          key: 'no_points_on_kredit',
+          value: 'false',
+          category: 'loyalty',
+          valueType: 'boolean',
+          description: 'Jika true, penjualan kredit tidak mendapat poin',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'include_tax_in_cost',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'Sertakan pajak pembelian dalam harga pokok FIFO',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_sale_invoice',
+          value: 'FJ',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_purchase_invoice',
+          value: 'PB',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_sale_return',
+          value: 'RJ',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_purchase_return',
+          value: 'RB',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_cash_in',
+          value: 'KM',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_cash_out',
+          value: 'KK',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_ar_receipt',
+          value: 'KP',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      tx.setting.create({
+        data: {
+          key: 'prefix_ap_receipt',
+          value: 'KH',
+          category: 'invoicing',
+          valueType: 'string',
+        },
+      }),
+      // Fix 27: VB6 feature flags from MdlPublic.bas
+      tx.setting.upsert({
+        where: { key: 'lock_sell_below_cost' },
+        update: {},
+        create: {
+          key: 'lock_sell_below_cost',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bLockHrg — Larang jual di bawah harga pokok',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_special_price' },
+        update: {},
+        create: {
+          key: 'enable_special_price',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bSpcPrice — Aktifkan harga khusus',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_retail_mode' },
+        update: {},
+        create: {
+          key: 'enable_retail_mode',
+          value: 'false',
+          category: 'general',
+          valueType: 'boolean',
+          description: 'VB6 bRetail — Mode retail (bukan grosir)',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_decimal_qty' },
+        update: {},
+        create: {
+          key: 'enable_decimal_qty',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bDesimal — Izinkan qty desimal',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'lock_supplier_customer' },
+        update: {},
+        create: {
+          key: 'lock_supplier_customer',
+          value: 'false',
+          category: 'general',
+          valueType: 'boolean',
+          description: 'VB6 bLockSupCust — Kunci data supplier/customer',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_barcode_scan' },
+        update: {},
+        create: {
+          key: 'enable_barcode_scan',
+          value: 'false',
+          category: 'general',
+          valueType: 'boolean',
+          description: 'VB6 bKmsBrg — Aktifkan pemindai barcode',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'auto_print_invoice' },
+        update: {},
+        create: {
+          key: 'auto_print_invoice',
+          value: 'false',
+          category: 'printer',
+          valueType: 'boolean',
+          description: 'VB6 bAutoPrint — Cetak faktur otomatis setelah simpan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'show_stock_warning' },
+        update: {},
+        create: {
+          key: 'show_stock_warning',
+          value: 'true',
+          category: 'inventory',
+          valueType: 'boolean',
+          description: 'VB6 bStokAlert — Tampilkan peringatan stok habis',
+        },
+      }),
     ]);
 
     console.log(`  -> ${settings.length} settings created`);
@@ -607,7 +779,7 @@ export async function seed() {
     console.log(`  Customers:        3 (1 walk-in, 2 toko)`);
     console.log(`  Suppliers:        2`);
     console.log(`  Salesman:         2 (1 active, 1 inactive)`);
-    console.log(`  Settings:         10`);
+    console.log(`  Settings:         28`);
     console.log(`  Purchases:        2 headers, 2 details (FIFO)`);
     console.log(`  Sales:            1 header`);
     console.log('========================================\n');

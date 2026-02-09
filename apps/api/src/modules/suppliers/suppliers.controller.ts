@@ -29,8 +29,11 @@ export class SuppliersController {
    * Accessible by all authenticated users.
    */
   @Get()
-  async findAll(@Query() query: QuerySupplierDto) {
-    return this.suppliersService.findAll(query);
+  async findAll(
+    @Query() query: QuerySupplierDto,
+    @CurrentUser('role') userRole: string,
+  ) {
+    return this.suppliersService.findAll(query, userRole);
   }
 
   /**
@@ -39,8 +42,11 @@ export class SuppliersController {
    * Accessible by all authenticated users.
    */
   @Get(':id')
-  async findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.suppliersService.findOne(id);
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('role') userRole: string,
+  ) {
+    return this.suppliersService.findOne(id, userRole);
   }
 
   /**
@@ -51,10 +57,7 @@ export class SuppliersController {
   @Roles(UserRole.admin, UserRole.super_admin)
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(
-    @Body() dto: CreateSupplierDto,
-    @CurrentUser() user: JwtPayload,
-  ) {
+  async create(@Body() dto: CreateSupplierDto) {
     const supplier = await this.suppliersService.create(dto);
 
     return {
@@ -74,7 +77,6 @@ export class SuppliersController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateSupplierDto,
-    @CurrentUser() user: JwtPayload,
   ) {
     const supplier = await this.suppliersService.update(id, dto);
 
@@ -93,10 +95,7 @@ export class SuppliersController {
   @Roles(UserRole.admin, UserRole.super_admin)
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
-  async remove(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
+  async remove(@Param('id', ParseUUIDPipe) id: string) {
     await this.suppliersService.softDelete(id);
 
     return {

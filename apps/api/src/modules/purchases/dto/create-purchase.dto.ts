@@ -50,6 +50,11 @@ export class PurchaseDetailDto {
   @IsNumber()
   @Min(0)
   taxPct?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  sellPrice?: number;
 }
 
 export class CreatePurchaseDto {
@@ -73,11 +78,19 @@ export class CreatePurchaseDto {
   @Min(0)
   downPayment?: number;
 
+  /**
+   * @deprecated VB6 always stores header PPN as 0 for purchases (FrmPembelian line 2843).
+   * Kept for backward compatibility but ignored in calculations.
+   */
   @IsOptional()
   @IsNumber()
   @Min(0)
   taxRate?: number;
 
+  /**
+   * @deprecated VB6 has no header-level discount for purchases.
+   * Kept for backward compatibility but ignored in calculations.
+   */
   @IsOptional()
   @IsNumber()
   @Min(0)

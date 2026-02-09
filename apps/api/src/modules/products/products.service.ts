@@ -32,7 +32,7 @@ export class ProductsService {
   // findAll — paginated list with search/filter
   // ====================================================================
 
-  async findAll(query: QueryProductDto): Promise<PaginatedResult<any>> {
+  async findAll(query: QueryProductDto, userRole?: string): Promise<PaginatedResult<any>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
@@ -82,8 +82,13 @@ export class ProductsService {
       this.prisma.product.count({ where }),
     ]);
 
+    // DEV-PROD-05: Strip cost/margin fields for non-admin users
+    const strippedData = this.isAdminRole(userRole)
+      ? data
+      : data.map((p) => this.stripProductCostFields(p));
+
     return {
-      data,
+      data: strippedData,
       meta: {
         total,
         page,
@@ -97,7 +102,7 @@ export class ProductsService {
   // findOne — single product with prices, aliases, FIFO batches
   // ====================================================================
 
-  async findOne(id: string) {
+  async findOne(id: string, userRole?: string) {
     const product = await this.prisma.product.findUnique({
       where: { id },
       include: {
@@ -109,6 +114,11 @@ export class ProductsService {
 
     if (!product) {
       throw new NotFoundException(`Barang dengan ID ${id} tidak ditemukan`);
+    }
+
+    // DEV-PROD-05: Strip cost/margin fields for non-admin users
+    if (!this.isAdminRole(userRole)) {
+      return this.stripProductCostFields(product);
     }
 
     return product;
@@ -304,6 +314,7 @@ export class ProductsService {
           isService: productData.isService ?? false,
           parentProductCode: productData.parentProductCode,
           packQuantity: productData.packQuantity ?? 1,
+          defaultDiscount: productData.defaultDiscount ?? 0,
           imageUrl: productData.imageUrl,
         },
       });
@@ -414,6 +425,7 @@ export class ProductsService {
           ...(productData.isService !== undefined && { isService: productData.isService }),
           ...(productData.parentProductCode !== undefined && { parentProductCode: productData.parentProductCode }),
           ...(productData.packQuantity !== undefined && { packQuantity: productData.packQuantity }),
+          ...(productData.defaultDiscount !== undefined && { defaultDiscount: productData.defaultDiscount }),
           ...(productData.imageUrl !== undefined && { imageUrl: productData.imageUrl }),
         },
       });
@@ -590,5 +602,18 @@ export class ProductsService {
     return {
       message: `Alias "${alias.aliasCode}" berhasil dihapus`,
     };
+  }
+
+  // ====================================================================
+  // Helpers — role-based field stripping (DEV-PROD-05)
+  // ====================================================================
+
+  private isAdminRole(role?: string): boolean {
+    return role === 'admin' || role === 'super_admin';
+  }
+
+  private stripProductCostFields(product: any): any {
+    const { purchasePrice, costPrice, margin, ...rest } = product;
+    return rest;
   }
 }

@@ -6,6 +6,7 @@ import {
   IsEnum,
   IsArray,
   ValidateNested,
+  ValidateIf,
   Min,
   MaxLength,
   IsDateString,
@@ -82,10 +83,16 @@ export class CreateSaleDto {
   @IsDateString()
   dueDate?: string;
 
-  @IsOptional()
+  @ValidateIf((o) => ['credit_card', 'debit_card'].includes(o.paymentType))
+  @IsNotEmpty({ message: 'Nomor kartu wajib diisi untuk pembayaran kartu' })
   @IsString()
   @MaxLength(100)
   cardNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  bankName?: string;
 
   @IsOptional()
   @IsNumber()

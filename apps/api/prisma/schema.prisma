@@ -5,6 +5,7 @@
 
 generator client {
   provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
@@ -141,6 +142,8 @@ model Product {
   isService         Boolean  @default(false) @map("is_service")
   parentProductCode String?  @map("parent_product_code") @db.VarChar(50)
   packQuantity      Decimal  @default(1) @map("pack_quantity") @db.Decimal(18, 4)
+  defaultDiscount   Decimal  @default(0) @map("default_discount") @db.Decimal(5, 2)
+  defaultSupplierId String?  @map("default_supplier_id") @db.Uuid
   isActive          Boolean  @default(true) @map("is_active")
   imageUrl          String?  @map("image_url") @db.Text
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
@@ -165,10 +168,11 @@ model Product {
 }
 
 model ProductPrice {
-  id         Int     @id @default(autoincrement())
-  productId  String  @map("product_id") @db.Uuid
-  priceLevel Int     @map("price_level") @db.SmallInt
-  sellPrice  Decimal @default(0) @map("sell_price") @db.Decimal(18, 2)
+  id          Int     @id @default(autoincrement())
+  productId   String  @map("product_id") @db.Uuid
+  priceLevel  Int     @map("price_level") @db.SmallInt
+  sellPrice   Decimal @default(0) @map("sell_price") @db.Decimal(18, 2)
+  minQuantity Decimal @default(0) @map("min_quantity") @db.Decimal(18, 4)
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
@@ -202,6 +206,9 @@ model Customer {
   creditTermDays  Int      @default(0) @map("credit_term_days")
   excludePoints   Boolean  @default(false) @map("exclude_points")
   branch          String?  @db.VarChar(100)
+  isBranch        Boolean  @default(false) @map("is_branch")
+  notes           String?  @db.Text
+  defaultDiscount Decimal  @default(0) @map("default_discount") @db.Decimal(5, 2)
   joinDate        DateTime @default(now()) @map("join_date") @db.Date
   isActive        Boolean  @default(true) @map("is_active")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
@@ -223,6 +230,8 @@ model Supplier {
   address         String?  @db.Text
   phone           String?  @db.VarChar(50)
   contactPerson   String?  @map("contact_person") @db.VarChar(200)
+  notes           String?  @db.Text
+  bankAccount     String?  @map("bank_account") @db.VarChar(100)
   creditTermDays  Int      @default(0) @map("credit_term_days")
   totalPurchases  Decimal  @default(0) @map("total_purchases") @db.Decimal(18, 2)
   outstandingAp   Decimal  @default(0) @map("outstanding_ap") @db.Decimal(18, 2)
@@ -238,11 +247,12 @@ model Supplier {
 }
 
 model Salesman {
-  id        String   @id @default(uuid()) @db.Uuid
-  code      String   @unique @db.VarChar(50)
-  name      String   @db.VarChar(200)
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(50)
+  name           String   @db.VarChar(200)
+  commissionRate Decimal  @default(0) @map("commission_rate") @db.Decimal(5, 2)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   saleHeaders        SaleHeader[]
   commissionPayments CommissionPayment[]
@@ -289,7 +299,7 @@ model PurchaseHeader {
 /// THE FIFO QUEUE — most critical table in the system
 model PurchaseDetail {
   id               String   @id @default(uuid()) @db.Uuid
-  purchaseHeaderId String   @map("purchase_header_id") @db.Uuid
+  purchaseHeaderId String?  @map("purchase_header_id") @db.Uuid
   productId        String   @map("product_id") @db.Uuid
   purchasePrice    Decimal  @map("purchase_price") @db.Decimal(18, 2)
   quantity         Decimal  @db.Decimal(18, 4)
@@ -308,7 +318,7 @@ model PurchaseDetail {
   storeId          String?  @map("store_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
-  purchaseHeader PurchaseHeader @relation(fields: [purchaseHeaderId], references: [id], onDelete: Cascade)
+  purchaseHeader PurchaseHeader? @relation(fields: [purchaseHeaderId], references: [id], onDelete: Cascade)
   product        Product        @relation(fields: [productId], references: [id])
   store          Store?         @relation(fields: [storeId], references: [id])
   saleDetails    SaleDetail[]
@@ -358,6 +368,7 @@ model SaleHeader {
   receivableGiros     ReceivableGiro[]
   invoiceCancellations InvoiceCancellation[]
   saleAuditLogs       SaleAuditLog[]
+  commissionPayments  CommissionPayment[]
 
   @@index([saleDate])
   @@index([customerId])
@@ -380,6 +391,8 @@ model SaleDetail {
   storeId          String? @map("store_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
+  returnQty      Int             @default(0) @map("return_qty")
+
   saleHeader     SaleHeader      @relation(fields: [saleHeaderId], references: [id], onDelete: Cascade)
   purchaseDetail PurchaseDetail? @relation(fields: [purchaseDetailId], references: [id])
   product        Product         @relation(fields: [productId], references: [id])
@@ -397,7 +410,7 @@ model SaleDetail {
 model SaleReturn {
   id               String   @id @default(uuid()) @db.Uuid
   returnNumber     String   @map("return_number") @db.VarChar(50)
-  saleHeaderId     String   @map("sale_header_id") @db.Uuid
+  saleHeaderId     String?  @map("sale_header_id") @db.Uuid
   returnDate       DateTime @map("return_date") @db.Date
   productId        String   @map("product_id") @db.Uuid
   quantity         Decimal  @db.Decimal(18, 4)
@@ -408,7 +421,7 @@ model SaleReturn {
   operator         String   @db.VarChar(100)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
-  saleHeader     SaleHeader      @relation(fields: [saleHeaderId], references: [id])
+  saleHeader     SaleHeader?     @relation(fields: [saleHeaderId], references: [id])
   product        Product         @relation(fields: [productId], references: [id])
   purchaseDetail PurchaseDetail? @relation(fields: [purchaseDetailId], references: [id])
 
@@ -418,7 +431,7 @@ model SaleReturn {
 model PurchaseReturn {
   id               String   @id @default(uuid()) @db.Uuid
   returnNumber     String   @map("return_number") @db.VarChar(50)
-  purchaseHeaderId String   @map("purchase_header_id") @db.Uuid
+  purchaseHeaderId String?  @map("purchase_header_id") @db.Uuid
   returnDate       DateTime @map("return_date") @db.Date
   productId        String   @map("product_id") @db.Uuid
   supplierId       String   @map("supplier_id") @db.Uuid
@@ -428,9 +441,9 @@ model PurchaseReturn {
   operator         String   @db.VarChar(100)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
-  purchaseHeader PurchaseHeader @relation(fields: [purchaseHeaderId], references: [id])
-  product        Product        @relation(fields: [productId], references: [id])
-  supplier       Supplier       @relation(fields: [supplierId], references: [id])
+  purchaseHeader PurchaseHeader? @relation(fields: [purchaseHeaderId], references: [id])
+  product        Product         @relation(fields: [productId], references: [id])
+  supplier       Supplier        @relation(fields: [supplierId], references: [id])
 
   @@map("purchase_returns")
 }
@@ -472,6 +485,7 @@ model ReceivableGiro {
   customer   Customer    @relation(fields: [customerId], references: [id])
   saleHeader SaleHeader? @relation(fields: [saleHeaderId], references: [id])
 
+  @@unique([giroNumber])
   @@map("receivable_giros")
 }
 
@@ -481,6 +495,7 @@ model PayablePayment {
   purchaseHeaderId String   @map("purchase_header_id") @db.Uuid
   paymentDate      DateTime @map("payment_date") @db.Date
   amount           Decimal  @db.Decimal(18, 2)
+  paymentMethod    String?  @map("payment_method") @db.VarChar(50)
   operator         String   @db.VarChar(100)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
@@ -506,6 +521,7 @@ model PayableGiro {
   supplier       Supplier        @relation(fields: [supplierId], references: [id])
   purchaseHeader PurchaseHeader? @relation(fields: [purchaseHeaderId], references: [id])
 
+  @@unique([giroNumber])
   @@map("payable_giros")
 }
 
@@ -536,6 +552,7 @@ model OperationalExpense {
   amount      Decimal  @db.Decimal(18, 2)
   category    String?  @db.VarChar(100)
   operator    String   @db.VarChar(100)
+  hasKasEntry Boolean  @default(false) @map("has_kas_entry")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   @@map("operational_expenses")
@@ -624,14 +641,16 @@ model CustomerDeposit {
 }
 
 model CommissionPayment {
-  id          String   @id @default(uuid()) @db.Uuid
-  paymentDate DateTime @map("payment_date") @db.Date
-  salesmanId  String   @map("salesman_id") @db.Uuid
-  amount      Decimal  @db.Decimal(18, 2)
-  operator    String   @db.VarChar(100)
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  id           String   @id @default(uuid()) @db.Uuid
+  paymentDate  DateTime @map("payment_date") @db.Date
+  salesmanId   String   @map("salesman_id") @db.Uuid
+  saleHeaderId String?  @map("sale_header_id") @db.Uuid
+  amount       Decimal  @db.Decimal(18, 2)
+  operator     String   @db.VarChar(100)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
-  salesman Salesman @relation(fields: [salesmanId], references: [id])
+  salesman   Salesman    @relation(fields: [salesmanId], references: [id])
+  saleHeader SaleHeader? @relation(fields: [saleHeaderId], references: [id])
 
   @@map("commission_payments")
 }
@@ -658,6 +677,8 @@ model PointRedemption {
   redemptionDate  DateTime  @map("redemption_date") @db.Date
   redemptionTime  DateTime? @map("redemption_time") @db.Time()
   pointsRedeemed  Decimal   @map("points_redeemed") @db.Decimal(18, 2)
+  balanceBefore   Int       @default(0) @map("balance_before")
+  balanceAfter    Int       @default(0) @map("balance_after")
   notes           String?   @db.Text
   operator        String    @db.VarChar(100)
   isCancelled     Boolean   @default(false) @map("is_cancelled")

@@ -8,6 +8,8 @@ import {
 import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 import { PrismaService } from '../../prisma/prisma.service';
+import { FinanceService } from '../finance/finance.service';
+import { PackagingService } from '../products/packaging.service';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
 import { QueryPurchaseDto } from './dto/query-purchase.dto';
 
@@ -26,7 +28,11 @@ export interface PaginatedResult<T> {
 export class PurchasesService {
   private readonly logger = new Logger(PurchasesService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly financeService: FinanceService,
+    private readonly packagingService: PackagingService,
+  ) {}
 
   // ====================================================================
   // create — create purchase header + details in a transaction
@@ -93,161 +99,471 @@ export class PurchasesService {
       );
     }
 
-    const purchaseDate = new Date(dto.purchaseDate);
-    const purchaseTime = new Date();
-    const headerDiscount = new Decimal(dto.discount ?? 0);
-    const headerTaxRate = new Decimal(dto.taxRate ?? 0);
-    const downPayment = new Decimal(dto.downPayment ?? 0);
+    return this._executePurchaseCreate(dto, operator);
+  }
+
+  // ====================================================================
+  // updatePurchase (Koreksi) — VB6 HpsFaktur: delete old + re-insert
+  // FrmPembelian.frm lines 2276-3333
+  // ====================================================================
+
+  async updatePurchase(id: string, dto: CreatePurchaseDto, operator: string) {
+    // Find existing purchase with details
+    const existing = await this.prisma.purchaseHeader.findUnique({
+      where: { id },
+      include: {
+        details: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(
+        `Pembelian dengan ID ${id} tidak ditemukan`,
+      );
+    }
+
+    // Check if any detail has been partially sold (remaining !== quantity)
+    for (const detail of existing.details) {
+      const remaining = new Decimal(detail.remaining.toString());
+      const quantity = new Decimal(detail.quantity.toString());
+      if (!remaining.eq(quantity)) {
+        throw new BadRequestException(
+          'Pembelian sudah ada yang terjual, tidak bisa dikoreksi',
+        );
+      }
+    }
+
+    // Validate supplier exists
+    const supplier = await this.prisma.supplier.findUnique({
+      where: { id: dto.supplierId },
+    });
+
+    if (!supplier) {
+      throw new NotFoundException(
+        `Supplier dengan ID ${dto.supplierId} tidak ditemukan`,
+      );
+    }
+
+    if (!supplier.isActive) {
+      throw new BadRequestException(
+        `Supplier "${supplier.name}" sudah tidak aktif`,
+      );
+    }
+
+    // Validate all product IDs exist
+    const productIds = dto.details.map((d) => d.productId);
+    const uniqueProductIds = [...new Set(productIds)];
+
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: uniqueProductIds } },
+      select: { id: true, code: true, name: true, isActive: true },
+    });
+
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    for (const detail of dto.details) {
+      const product = productMap.get(detail.productId);
+      if (!product) {
+        throw new NotFoundException(
+          `Barang dengan ID ${detail.productId} tidak ditemukan`,
+        );
+      }
+      if (!product.isActive) {
+        throw new BadRequestException(
+          `Barang "${product.code} - ${product.name}" sudah tidak aktif`,
+        );
+      }
+    }
+
+    if (dto.details.length === 0) {
+      throw new BadRequestException(
+        'Detail pembelian tidak boleh kosong',
+      );
+    }
+
+    // Check if the new invoice number conflicts with a different purchase
+    if (dto.invoiceNumber !== existing.invoiceNumber) {
+      const invoiceConflict = await this.prisma.purchaseHeader.findUnique({
+        where: { invoiceNumber: dto.invoiceNumber },
+      });
+      if (invoiceConflict) {
+        throw new ConflictException(
+          `Nomor faktur "${dto.invoiceNumber}" sudah digunakan`,
+        );
+      }
+    }
 
     return this.prisma.$transaction(async (tx) => {
-      // Calculate subtotal from detail lines
-      let subtotal = new Decimal(0);
+      // Collect affected product IDs from old details
+      const oldProductIds = existing.details.map((d) => d.productId);
 
-      for (const detail of dto.details) {
-        const linePrice = new Decimal(detail.purchasePrice);
-        const lineQty = new Decimal(detail.quantity);
-        let lineTotal = linePrice.mul(lineQty);
+      // DEV-PUR-01: AP reversal handled by SUM-based recalculation in _executePurchaseCreateInTx
+      // No explicit decrement needed — the SUM approach recalculates from all current unpaid invoices
 
-        // Apply cascading discounts (discount1 through discount4)
-        const discounts = [
-          detail.discount1 ?? 0,
-          detail.discount2 ?? 0,
-          detail.discount3 ?? 0,
-          detail.discount4 ?? 0,
-        ];
-
-        for (const disc of discounts) {
-          if (disc > 0) {
-            lineTotal = lineTotal.mul(new Decimal(1).minus(new Decimal(disc).div(100)));
-          }
-        }
-
-        // Apply per-line tax
-        if (detail.taxPct && detail.taxPct > 0) {
-          lineTotal = lineTotal.mul(
-            new Decimal(1).plus(new Decimal(detail.taxPct).div(100)),
-          );
-        }
-
-        subtotal = subtotal.plus(lineTotal);
-      }
-
-      // Apply header-level discount
-      let total = subtotal;
-      if (headerDiscount.gt(0)) {
-        total = total.mul(new Decimal(1).minus(headerDiscount.div(100)));
-      }
-
-      // Apply header-level tax
-      if (headerTaxRate.gt(0)) {
-        total = total.mul(new Decimal(1).plus(headerTaxRate.div(100)));
-      }
-
-      // Determine settlement status
-      const settlement =
-        dto.purchaseType === 'kredit' ? 'belum_lunas' : 'lunas';
-
-      // Create purchase header
-      const header = await tx.purchaseHeader.create({
+      // Reverse supplier totalPurchases
+      await tx.supplier.update({
+        where: { id: existing.supplierId },
         data: {
-          invoiceNumber: dto.invoiceNumber,
-          purchaseDate,
-          supplierId: dto.supplierId,
-          purchaseType: dto.purchaseType,
-          subtotal: subtotal.toDecimalPlaces(2).toNumber(),
-          total: total.toDecimalPlaces(2).toNumber(),
-          downPayment: downPayment.toDecimalPlaces(2).toNumber(),
-          taxRate: headerTaxRate.toDecimalPlaces(2).toNumber(),
-          discount: headerDiscount.toDecimalPlaces(2).toNumber(),
-          operator,
-          settlement,
-          dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-          taxInvoiceNo: dto.taxInvoiceNo ?? null,
+          totalPurchases: {
+            decrement: new Decimal(existing.total.toString()).toDecimalPlaces(2).toNumber(),
+          },
         },
       });
 
-      // Create purchase details (FIFO queue entries: remaining = quantity)
-      for (const detail of dto.details) {
-        await tx.purchaseDetail.create({
-          data: {
-            purchaseHeaderId: header.id,
-            productId: detail.productId,
-            purchasePrice: detail.purchasePrice,
-            quantity: detail.quantity,
-            remaining: detail.quantity,
-            discount1: detail.discount1 ?? 0,
-            discount2: detail.discount2 ?? 0,
-            discount3: detail.discount3 ?? 0,
-            discount4: detail.discount4 ?? 0,
-            taxPct: detail.taxPct ?? 0,
-            originTaxPct: detail.taxPct ?? 0,
-            purchaseDate,
-            purchaseTime,
-          },
-        });
+      // Delete all details (cascade via DB or manual)
+      await tx.purchaseDetail.deleteMany({
+        where: { purchaseHeaderId: id },
+      });
 
-        // Update product stock: stockActual += quantity
+      // Delete the header
+      await tx.purchaseHeader.delete({
+        where: { id },
+      });
+
+      // Recalculate FIFO stock for each affected product
+      for (const productId of [...new Set(oldProductIds)]) {
+        const stockSum = await tx.purchaseDetail.aggregate({
+          where: { productId, remaining: { gt: 0 } },
+          _sum: { remaining: true },
+        });
+        const fifoStock = new Decimal(stockSum._sum.remaining?.toString() ?? '0');
+
         await tx.product.update({
-          where: { id: detail.productId },
+          where: { id: productId },
           data: {
-            stockActual: {
-              increment: detail.quantity,
-            },
-            // Update purchasePrice to this latest purchase price
-            purchasePrice: detail.purchasePrice,
+            stockActual: fifoStock.toDecimalPlaces(4).toNumber(),
           },
         });
       }
 
-      // If kredit, update supplier outstandingAp
-      if (dto.purchaseType === 'kredit') {
-        const outstandingIncrease = total
-          .minus(downPayment)
-          .toDecimalPlaces(2)
-          .toNumber();
+      // Now re-create with corrected data
+      return this._executePurchaseCreateInTx(tx, dto, operator);
+    });
+  }
 
-        if (outstandingIncrease > 0) {
-          await tx.supplier.update({
-            where: { id: dto.supplierId },
+  // ====================================================================
+  // _executePurchaseCreate — shared create logic (opens own transaction)
+  // ====================================================================
+
+  private async _executePurchaseCreate(dto: CreatePurchaseDto, operator: string) {
+    return this.prisma.$transaction(async (tx) => {
+      return this._executePurchaseCreateInTx(tx, dto, operator);
+    });
+  }
+
+  // ====================================================================
+  // _executePurchaseCreateInTx — core create logic (runs inside existing tx)
+  // ====================================================================
+
+  private async _executePurchaseCreateInTx(
+    tx: any, // Prisma transaction client
+    dto: CreatePurchaseDto,
+    operator: string,
+  ) {
+    const purchaseDate = new Date(dto.purchaseDate);
+    const purchaseTime = new Date();
+    const downPayment = new Decimal(dto.downPayment ?? 0);
+
+    // ----------------------------------------------------------------
+    // Fix 1: No header-level tax or discount (VB6 FrmPembelian line 2843)
+    // subtotal = sum of line totals, total = subtotal (no header adjustments)
+    // ----------------------------------------------------------------
+
+    // Calculate subtotal from detail lines
+    let subtotal = new Decimal(0);
+
+    for (const detail of dto.details) {
+      const linePrice = new Decimal(detail.purchasePrice);
+      const lineQty = new Decimal(detail.quantity);
+      let lineTotal = linePrice.mul(lineQty);
+
+      // Apply cascading discounts (discount1 through discount4)
+      const discounts = [
+        detail.discount1 ?? 0,
+        detail.discount2 ?? 0,
+        detail.discount3 ?? 0,
+        detail.discount4 ?? 0,
+      ];
+
+      for (const disc of discounts) {
+        if (disc > 0) {
+          lineTotal = lineTotal.mul(new Decimal(1).minus(new Decimal(disc).div(100)));
+        }
+      }
+
+      // Apply per-line tax
+      if (detail.taxPct && detail.taxPct > 0) {
+        lineTotal = lineTotal.mul(
+          new Decimal(1).plus(new Decimal(detail.taxPct).div(100)),
+        );
+      }
+
+      subtotal = subtotal.plus(lineTotal);
+    }
+
+    // total = subtotal — no header-level adjustments (VB6 behavior)
+    const total = subtotal;
+
+    // ----------------------------------------------------------------
+    // Fix 2: Settlement — if kredit AND downPayment >= total, set lunas
+    // VB6 MdlPenjualan.bas line 98: If MDp = TnilaiBeli1 Then mLunas = "Lunas"
+    // ----------------------------------------------------------------
+    let settlement: 'lunas' | 'belum_lunas';
+    if (dto.purchaseType === 'kredit' && downPayment.gte(total)) {
+      settlement = 'lunas';
+    } else if (dto.purchaseType === 'kredit') {
+      settlement = 'belum_lunas';
+    } else {
+      settlement = 'lunas';
+    }
+
+    // Create purchase header (taxRate and discount stored as 0 per VB6)
+    const header = await tx.purchaseHeader.create({
+      data: {
+        invoiceNumber: dto.invoiceNumber,
+        purchaseDate,
+        supplierId: dto.supplierId,
+        purchaseType: dto.purchaseType,
+        subtotal: subtotal.toDecimalPlaces(2).toNumber(),
+        total: total.toDecimalPlaces(2).toNumber(),
+        downPayment: downPayment.toDecimalPlaces(2).toNumber(),
+        taxRate: 0,
+        discount: 0,
+        operator,
+        settlement,
+        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+        taxInvoiceNo: dto.taxInvoiceNo ?? null,
+      },
+    });
+
+    // Create purchase details (FIFO queue entries: remaining = quantity)
+    for (const detail of dto.details) {
+      await tx.purchaseDetail.create({
+        data: {
+          purchaseHeaderId: header.id,
+          productId: detail.productId,
+          purchasePrice: detail.purchasePrice,
+          quantity: detail.quantity,
+          remaining: detail.quantity,
+          discount1: detail.discount1 ?? 0,
+          discount2: detail.discount2 ?? 0,
+          discount3: detail.discount3 ?? 0,
+          discount4: detail.discount4 ?? 0,
+          taxPct: detail.taxPct ?? 0,
+          originTaxPct: detail.taxPct ?? 0,
+          purchaseDate,
+          purchaseTime,
+        },
+      });
+
+      // ----------------------------------------------------------------
+      // Fix 3: Stock update — use SUM(remaining) from FIFO, not increment
+      // VB6 FrmPembelian.frm lines 2749-2762
+      // ----------------------------------------------------------------
+      // Update purchasePrice to latest
+      await tx.product.update({
+        where: { id: detail.productId },
+        data: {
+          purchasePrice: detail.purchasePrice,
+        },
+      });
+
+      // Recalculate stock from FIFO sums
+      const stockSum = await tx.purchaseDetail.aggregate({
+        where: { productId: detail.productId, remaining: { gt: 0 } },
+        _sum: { remaining: true },
+      });
+      const fifoStock = new Decimal(stockSum._sum.remaining?.toString() ?? '0');
+
+      await tx.product.update({
+        where: { id: detail.productId },
+        data: {
+          stockActual: fifoStock.toDecimalPlaces(4).toNumber(),
+        },
+      });
+
+      // DEV-PUR-03: ModalRata2 — FIFO-sum cost price — VB6: FrmPembelian.frm:2742
+      // SUM(remaining * netCost) / SUM(remaining) where netCost includes discounts + tax
+      const costCalc = await tx.$queryRaw<Array<{ avg_cost: number }>>`
+        SELECT COALESCE(
+          SUM(remaining * purchase_price
+            * (1 - discount_1 / 100)
+            * (1 - discount_2 / 100)
+            * (1 - discount_3 / 100)
+            * (1 - discount_4 / 100)
+            * (1 + tax_pct / 100)
+          ) / NULLIF(SUM(remaining), 0),
+          0
+        ) as avg_cost
+        FROM purchase_details
+        WHERE product_id = ${detail.productId}::uuid AND remaining > 0
+      `;
+      const newCostPrice = new Decimal(Number(costCalc[0]?.avg_cost ?? 0));
+
+      // B2: Margin calculation from price level 1
+      const priceLevel1 = await tx.productPrice.findFirst({
+        where: { productId: detail.productId, priceLevel: 1 },
+        select: { sellPrice: true },
+      });
+
+      let margin = new Decimal(0);
+      if (priceLevel1 && newCostPrice.gt(0)) {
+        margin = new Decimal(priceLevel1.sellPrice.toString()).div(newCostPrice).minus(1).mul(100);
+      }
+
+      await tx.product.update({
+        where: { id: detail.productId },
+        data: {
+          costPrice: newCostPrice.toDecimalPlaces(2).toNumber(),
+          margin: margin.toDecimalPlaces(2).toNumber(),
+        },
+      });
+
+      // DEV-PUR-04: Update sell price on purchase — VB6: FrmPembelian.frm:2760-2762
+      if (detail.sellPrice !== undefined && detail.sellPrice > 0) {
+        // Update product price level 1 (main sell price)
+        await tx.productPrice.upsert({
+          where: {
+            productId_priceLevel: {
+              productId: detail.productId,
+              priceLevel: 1,
+            },
+          },
+          update: { sellPrice: detail.sellPrice },
+          create: {
+            productId: detail.productId,
+            priceLevel: 1,
+            sellPrice: detail.sellPrice,
+          },
+        });
+
+        // Recalculate margin with new sell price
+        if (newCostPrice.gt(0)) {
+          margin = new Decimal(detail.sellPrice).div(newCostPrice).minus(1).mul(100);
+          await tx.product.update({
+            where: { id: detail.productId },
             data: {
-              outstandingAp: {
-                increment: outstandingIncrease,
-              },
+              margin: margin.toDecimalPlaces(2).toNumber(),
             },
           });
         }
       }
 
-      // Update supplier totalPurchases
+      // DEV-PUR-06: Auto packaging conversion after purchase
+      // If purchased product has children, recalculate child stock from FIFO
+      try {
+        const parentProduct = await tx.product.findUnique({
+          where: { id: detail.productId },
+          select: { code: true },
+        });
+
+        if (parentProduct?.code) {
+          const children = await tx.product.findMany({
+            where: { parentProductCode: parentProduct.code },
+            select: { id: true },
+          });
+
+          for (const child of children) {
+            // Recalculate child stock from FIFO sums (packaging batches)
+            const childStockSum = await tx.purchaseDetail.aggregate({
+              where: { productId: child.id, remaining: { gt: 0 } },
+              _sum: { remaining: true },
+            });
+            const childFifoStock = new Decimal(childStockSum._sum.remaining?.toString() ?? '0');
+
+            await tx.product.update({
+              where: { id: child.id },
+              data: { stockActual: childFifoStock.toDecimalPlaces(4).toNumber() },
+            });
+          }
+        }
+      } catch (e: any) {
+        this.logger.warn(`Packaging conversion skipped for ${detail.productId}: ${e?.message}`);
+      }
+    }
+
+    // ----------------------------------------------------------------
+    // DEV-PUR-01: SUM-based AP — recalculate from all unpaid invoices
+    // VB6 recalculates total AP instead of incrementing
+    // ----------------------------------------------------------------
+    if (dto.purchaseType === 'kredit') {
+      const [unpaidPurchases, dpSum, totalPayments] = await Promise.all([
+        tx.purchaseHeader.aggregate({
+          where: {
+            supplierId: dto.supplierId,
+            settlement: { not: 'lunas' },
+          },
+          _sum: { total: true },
+        }),
+        tx.purchaseHeader.aggregate({
+          where: {
+            supplierId: dto.supplierId,
+            settlement: { not: 'lunas' },
+          },
+          _sum: { downPayment: true },
+        }),
+        tx.payablePayment.aggregate({
+          where: {
+            purchaseHeader: { supplierId: dto.supplierId },
+          },
+          _sum: { amount: true },
+        }),
+      ]);
+
+      const totalAp = new Decimal(unpaidPurchases._sum.total ?? 0)
+        .minus(new Decimal(dpSum._sum.downPayment ?? 0))
+        .minus(new Decimal(totalPayments._sum.amount ?? 0));
+
       await tx.supplier.update({
         where: { id: dto.supplierId },
         data: {
-          totalPurchases: {
-            increment: total.toDecimalPlaces(2).toNumber(),
-          },
+          outstandingAp: Math.max(0, totalAp.toDecimalPlaces(2).toNumber()),
         },
       });
+    }
 
-      this.logger.log(
-        `Pembelian ${dto.invoiceNumber} berhasil dibuat oleh ${operator} — total: ${total.toDecimalPlaces(2)}`,
-      );
+    // Update supplier totalPurchases
+    await tx.supplier.update({
+      where: { id: dto.supplierId },
+      data: {
+        totalPurchases: {
+          increment: total.toDecimalPlaces(2).toNumber(),
+        },
+      },
+    });
 
-      // Return the created purchase with details
-      return tx.purchaseHeader.findUnique({
-        where: { id: header.id },
-        include: {
-          supplier: {
-            select: { id: true, code: true, name: true },
-          },
-          details: {
-            include: {
-              product: {
-                select: { id: true, code: true, name: true, unit: true },
-              },
+    // DEV-PUR-05: Kas keluar for tunai purchases — VB6: FrmPembelian.frm:2859-2869
+    if (dto.purchaseType === 'tunai') {
+      await this.financeService.createCashEntryInTx(tx, {
+        date: purchaseDate,
+        direction: 'keluar',
+        amount: total.toDecimalPlaces(2).toNumber(),
+        description: `Pembelian tunai ${dto.invoiceNumber}`,
+        operator,
+        referenceType: 'purchase',
+        referenceId: header.id,
+      });
+    }
+
+    this.logger.log(
+      `Pembelian ${dto.invoiceNumber} berhasil dibuat oleh ${operator} — total: ${total.toDecimalPlaces(2)}`,
+    );
+
+    // Return the created purchase with details
+    return tx.purchaseHeader.findUnique({
+      where: { id: header.id },
+      include: {
+        supplier: {
+          select: { id: true, code: true, name: true },
+        },
+        details: {
+          include: {
+            product: {
+              select: { id: true, code: true, name: true, unit: true },
             },
           },
         },
-      });
+      },
     });
   }
 
@@ -372,5 +688,61 @@ export class PurchasesService {
     }
 
     return purchase;
+  }
+
+  // ====================================================================
+  // validateDetail — mark a purchase detail as validated (DEV-PUR-09)
+  // VB6: supervisor confirmation before inventory is permanently affected
+  // ====================================================================
+
+  async validateDetail(purchaseId: string, detailId: string) {
+    // Verify the purchase exists
+    const purchase = await this.prisma.purchaseHeader.findUnique({
+      where: { id: purchaseId },
+      select: { id: true },
+    });
+
+    if (!purchase) {
+      throw new NotFoundException(
+        `Pembelian dengan ID ${purchaseId} tidak ditemukan`,
+      );
+    }
+
+    // Verify the detail exists and belongs to this purchase
+    const detail = await this.prisma.purchaseDetail.findFirst({
+      where: {
+        id: detailId,
+        purchaseHeaderId: purchaseId,
+      },
+    });
+
+    if (!detail) {
+      throw new NotFoundException(
+        `Detail pembelian dengan ID ${detailId} tidak ditemukan pada faktur ini`,
+      );
+    }
+
+    if (detail.isValidated) {
+      throw new BadRequestException(
+        'Detail pembelian sudah divalidasi sebelumnya',
+      );
+    }
+
+    // Update isValidated to true
+    const updated = await this.prisma.purchaseDetail.update({
+      where: { id: detailId },
+      data: { isValidated: true },
+      include: {
+        product: {
+          select: { id: true, code: true, name: true, unit: true },
+        },
+      },
+    });
+
+    this.logger.log(
+      `Detail pembelian ${detailId} pada faktur ${purchaseId} berhasil divalidasi`,
+    );
+
+    return updated;
   }
 }
