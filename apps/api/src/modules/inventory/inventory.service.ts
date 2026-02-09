@@ -273,25 +273,19 @@ export class InventoryService {
       throw new BadRequestException('Detail transfer tidak boleh kosong');
     }
 
-    // DEV-INV-06: Validate destination is a branch customer
-    // VB6 ref: FrmTransfer.frm:496-505 loads destinations from Pelanggan WHERE Cabang=True
-    let branchCustomerName: string | null = null;
+    // B12: VB6 alignment — any customer can be a transfer destination (no branch restriction)
+    let destinationCustomerName: string | null = null;
     if (dto.destinationCustomerId) {
-      const rows = await this.prisma.$queryRaw<
-        { id: string; name: string; is_branch: boolean }[]
-      >`SELECT id, name, is_branch FROM customers WHERE id = ${dto.destinationCustomerId}::uuid`;
-      const branchCustomer = rows[0];
-      if (!branchCustomer) {
+      const customer = await this.prisma.customer.findUnique({
+        where: { id: dto.destinationCustomerId },
+        select: { id: true, name: true },
+      });
+      if (!customer) {
         throw new NotFoundException(
-          `Pelanggan cabang dengan ID ${dto.destinationCustomerId} tidak ditemukan`,
+          `Pelanggan dengan ID ${dto.destinationCustomerId} tidak ditemukan`,
         );
       }
-      if (!branchCustomer.is_branch) {
-        throw new BadRequestException(
-          `Pelanggan "${branchCustomer.name}" bukan cabang`,
-        );
-      }
-      branchCustomerName = branchCustomer.name;
+      destinationCustomerName = customer.name;
     }
 
     // Validate all products exist
@@ -375,12 +369,12 @@ export class InventoryService {
       let totalValue = new Decimal(0);
 
       // Create header
-      // DEV-INV-06: Use branch customer name as destination when destinationCustomerId provided
+      // B12: Use customer name as destination when destinationCustomerId provided
       const header = await tx.transferHeader.create({
         data: {
           transferNumber,
           transferDate,
-          destination: branchCustomerName ?? (dto.destination ?? null),
+          destination: destinationCustomerName ?? (dto.destination ?? null),
           operator,
         },
       });

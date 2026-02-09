@@ -53,7 +53,7 @@ export class ReturnsService {
       include: {
         details: {
           where: { productId: dto.productId },
-          orderBy: { createdAt: 'desc' }, // LIFO for reversal
+          orderBy: { createdAt: 'asc' }, // B7: Forward order — matches original FIFO consumption
         },
         invoiceCancellations: { select: { id: true } },
       },

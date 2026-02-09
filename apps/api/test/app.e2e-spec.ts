@@ -4957,9 +4957,9 @@ describe('kOMPRES POS API (E2E)', () => {
         })
         .expect(201);
 
-      // VB6: notes = CardNo/Total/Keterangan (not CardNo/BankName/Keterangan)
+      // B11: VB6 keterangan format = CardNo/BankName/Notes
       expect(res.body.data.notes).toBe(
-        '4111-1111-1111-1111/8000/EDC terminal 3',
+        '4111-1111-1111-1111/BCA/EDC terminal 3',
       );
       expect(res.body.data.cardNumber).toBe('4111-1111-1111-1111');
     });
@@ -6249,8 +6249,8 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(res.body.data.destination).toBe('Toko Cabang P2 Test');
     });
 
-    it('#P2-21d Transfer to non-branch customer fails (400)', async () => {
-      const res = await request(app.getHttpServer())
+    it('#P2-21d Transfer to non-branch customer succeeds (B12 VB6 alignment)', async () => {
+      await request(app.getHttpServer())
         .post('/api/inventory/transfers')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
@@ -6260,9 +6260,7 @@ describe('kOMPRES POS API (E2E)', () => {
             { productId: p2ProductId, quantity: 1 },
           ],
         })
-        .expect(400);
-
-      expect(res.body.message).toContain('bukan cabang');
+        .expect(201);
     });
 
     it('#P2-21e Transfer to non-existent customer fails (404)', async () => {
@@ -7423,7 +7421,7 @@ describe('kOMPRES POS API (E2E)', () => {
     // ----------------------------------------------------------------
     // DEV-SALE-02: Capture customer AR balance at time of sale
     // ----------------------------------------------------------------
-    it('#B8a-04 should capture customer AR balance at time of sale (DEV-SALE-02)', async () => {
+    it('#B8a-04 should NOT append AR tag to tunai sale notes (B11 VB6 alignment)', async () => {
       const res = await request(app.getHttpServer())
         .post('/api/sales')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -7431,14 +7429,15 @@ describe('kOMPRES POS API (E2E)', () => {
           saleDate: '2026-02-09',
           paymentType: 'tunai',
           customerId: b8aCustomerWithArId,
+          notes: 'test tunai',
           items: [
             { productId: b8aProductId, sellPrice: 10000, quantity: 2 },
           ],
         })
         .expect(201);
 
-      // Notes should contain the AR balance info
-      expect(res.body.data.notes).toContain('[AR: Rp 500000]');
+      // B11: Tunai notes should NOT contain AR tag (VB6 doesn't append AR info)
+      expect(res.body.data.notes).toBe('test tunai');
     });
 
     it('#B8a-05 should not capture AR info for customer with zero AR (DEV-SALE-02)', async () => {

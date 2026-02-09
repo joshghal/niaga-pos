@@ -339,26 +339,17 @@ export class SalesService {
           : downPayment; // only DP for kredit
         const settlement = total.minus(effectivePayment).lte(0) ? 'lunas' : 'belum_lunas';
 
-        // A7: Compose notes — VB6: MdlPenjualan.bas lines 58-73
-        // credit_card/debit_card: CardNo/AmountPaid/Notes
-        // transfer: AmountPaid/Notes
+        // B11: Compose notes — VB6: MdlPenjualan.bas lines 58-73
+        // credit_card/debit_card: CardNo/BankName/Notes
+        // transfer: BankName/Notes
+        // tunai: Notes only (no AR tag)
         let composedNotes = dto.notes ?? null;
         if (['credit_card', 'debit_card'].includes(dto.paymentType)) {
-          const parts = [dto.cardNumber, total.toDecimalPlaces(2).toString(), dto.notes].filter(Boolean);
+          const parts = [dto.cardNumber, dto.bankName, dto.notes].filter(Boolean);
           composedNotes = parts.join('/') || null;
         } else if (dto.paymentType === 'transfer') {
-          const parts = [total.toDecimalPlaces(2).toString(), dto.notes].filter(Boolean);
+          const parts = [dto.bankName, dto.notes].filter(Boolean);
           composedNotes = parts.join('/') || null;
-        }
-
-        // DEV-SALE-02: Capture customer AR balance at time of sale
-        // When a tunai sale is made for a customer with outstanding AR, append AR info to notes
-        if (customer && dto.paymentType === 'tunai') {
-          const customerAr = new Decimal(customer.outstandingAr);
-          if (customerAr.gt(0)) {
-            const arTag = `[AR: Rp ${customerAr.toDecimalPlaces(0).toString()}]`;
-            composedNotes = composedNotes ? `${composedNotes} ${arTag}` : arTag;
-          }
         }
 
         // Create sale header
