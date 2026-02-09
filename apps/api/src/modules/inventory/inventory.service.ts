@@ -137,46 +137,11 @@ export class InventoryService {
           Number((stockSum as any[])[0]?.total ?? 0),
         );
       } else if (difference.gt(0)) {
-        // DEV-INV-01: Stock increase — create FIFO batch with origin='stock_adjustment'
-        // VB6 only allows decrease, but we support increase with FIFO backing
-        // so stock reconciliation (SUM(remaining)) stays consistent.
-        const increase = difference;
-        const now = new Date();
-        const adjDate = new Date(dto.adjustmentDate);
-
-        // Get current purchasePrice from product as the batch cost
-        const productFull = await tx.product.findUnique({
-          where: { id: dto.productId },
-          select: { purchasePrice: true },
-        });
-        const batchPrice = Number(productFull?.purchasePrice ?? 0);
-
-        await tx.$executeRaw`
-          INSERT INTO purchase_details (
-            id, product_id, purchase_header_id, purchase_price,
-            quantity, remaining,
-            discount_1, discount_2, discount_3, discount_4,
-            tax_pct, origin_tax_pct,
-            purchase_date, purchase_time,
-            origin, is_validated, created_at
-          ) VALUES (
-            gen_random_uuid(), ${dto.productId}::uuid, NULL, ${batchPrice},
-            ${increase.toNumber()}, ${increase.toNumber()},
-            0, 0, 0, 0,
-            0, 0,
-            ${adjDate}::date, ${now}::time,
-            'stock_adjustment', false, NOW()
-          )
-        `;
-
-        // Reconcile stock from FIFO sums (same as decrease branch)
-        const stockSum = await tx.$queryRaw`
-          SELECT COALESCE(SUM(remaining), 0) as total
-          FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
-        `;
-        stockAfter = new Decimal(
-          Number((stockSum as any[])[0]?.total ?? 0),
+        // A4: VB6 alignment — stock increase adjustments are not supported
+        // VB6 ref: FrmPenyesuaianStok.frm only handles stock decrease
+        // To add stock, use the purchase module instead.
+        throw new BadRequestException(
+          'Penyesuaian stok naik tidak didukung. Gunakan pembelian untuk menambah stok.',
         );
       } else {
         // No change

@@ -40,19 +40,29 @@ export class FifoService {
     productId: string,
     quantityNeeded: Decimal,
   ): Promise<FifoResult> {
-    // 1. Lock FIFO rows for this product -- other transactions WAIT here.
-    //    This prevents the race condition that existed in the VB6 system.
+    // A3: VB6 alignment — no row locking (VB6 uses plain SELECT without locks)
     // Fix 24: VB6 MdlPenjualan.bas:228 — only consume non-validated batches (validasi=false)
-    const batches = await tx.$queryRaw`
-      SELECT id, purchase_price, remaining,
-             discount_1, discount_2, discount_3, discount_4, tax_pct
-      FROM purchase_details
-      WHERE product_id = ${productId}::uuid
-        AND remaining > 0
-        AND is_validated = false
-      ORDER BY purchase_date ASC, purchase_time ASC
-      FOR UPDATE
-    `;
+    const batches = await tx.purchaseDetail.findMany({
+      where: {
+        productId,
+        remaining: { gt: 0 },
+        isValidated: false,
+      },
+      orderBy: [
+        { purchaseDate: 'asc' },
+        { purchaseTime: 'asc' },
+      ],
+      select: {
+        id: true,
+        purchasePrice: true,
+        remaining: true,
+        discount1: true,
+        discount2: true,
+        discount3: true,
+        discount4: true,
+        taxPct: true,
+      },
+    });
 
     const allocations: FifoAllocation[] = [];
     let remainingToSell = new Decimal(quantityNeeded);
@@ -70,25 +80,25 @@ export class FifoService {
       // Calculate net cost price using multi-discount formula:
       // cost = purchasePrice * (1 - d1/100) * (1 - d2/100) * (1 - d3/100) * (1 - d4/100)
       // NOTE: tax is NOT included in cost price (it's tracked separately)
-      const costPrice = new Decimal(batch.purchase_price)
+      const costPrice = new Decimal(batch.purchasePrice)
         .mul(
           new Decimal(1).minus(
-            new Decimal(batch.discount_1 || 0).div(100),
+            new Decimal(batch.discount1 || 0).div(100),
           ),
         )
         .mul(
           new Decimal(1).minus(
-            new Decimal(batch.discount_2 || 0).div(100),
+            new Decimal(batch.discount2 || 0).div(100),
           ),
         )
         .mul(
           new Decimal(1).minus(
-            new Decimal(batch.discount_3 || 0).div(100),
+            new Decimal(batch.discount3 || 0).div(100),
           ),
         )
         .mul(
           new Decimal(1).minus(
-            new Decimal(batch.discount_4 || 0).div(100),
+            new Decimal(batch.discount4 || 0).div(100),
           ),
         )
         .toDecimalPlaces(2);
@@ -96,7 +106,7 @@ export class FifoService {
       // A4: Include tax in cost if setting is true
       let finalCostPrice = costPrice;
       if (includeTax) {
-        const taxPct = new Decimal(batch.tax_pct || 0);
+        const taxPct = new Decimal(batch.taxPct || 0);
         if (taxPct.gt(0)) {
           finalCostPrice = costPrice.mul(new Decimal(1).plus(taxPct.div(100))).toDecimalPlaces(2);
         }
@@ -107,18 +117,17 @@ export class FifoService {
         productId,
         quantity: consumed,
         costPrice: finalCostPrice,
-        purchasePrice: new Decimal(batch.purchase_price),
+        purchasePrice: new Decimal(batch.purchasePrice),
       });
 
       totalCost = totalCost.plus(finalCostPrice.mul(consumed));
 
       // Deduct from batch
       const newRemaining = batchRemaining.minus(consumed);
-      await tx.$executeRaw`
-        UPDATE purchase_details
-        SET remaining = ${newRemaining.toNumber()}
-        WHERE id = ${batch.id}::uuid
-      `;
+      await tx.purchaseDetail.update({
+        where: { id: batch.id },
+        data: { remaining: newRemaining.toNumber() },
+      });
 
       remainingToSell = remainingToSell.minus(consumed);
     }
@@ -131,14 +140,15 @@ export class FifoService {
 
     // E1: Reconcile product stock from FIFO sums
     // Fix 24: Only count non-validated batches in stock reconciliation
-    const stockSum = await tx.$queryRaw`
-      SELECT COALESCE(SUM(remaining), 0) as total_remaining
-      FROM purchase_details
-      WHERE product_id = ${productId}::uuid
-        AND remaining > 0
-        AND is_validated = false
-    `;
-    const fifoStock = new Decimal((stockSum as any[])[0]?.total_remaining ?? 0);
+    const stockAgg = await tx.purchaseDetail.aggregate({
+      where: {
+        productId,
+        remaining: { gt: 0 },
+        isValidated: false,
+      },
+      _sum: { remaining: true },
+    });
+    const fifoStock = new Decimal(stockAgg._sum.remaining ?? 0);
     await tx.product.update({
       where: { id: productId },
       data: { stockActual: fifoStock.toNumber() },
@@ -161,23 +171,23 @@ export class FifoService {
       select: { productId: true },
     });
 
-    await tx.$executeRaw`
-      UPDATE purchase_details
-      SET remaining = remaining + ${quantityToRestore.toNumber()}
-      WHERE id = ${purchaseDetailId}::uuid
-    `;
+    await tx.purchaseDetail.update({
+      where: { id: purchaseDetailId },
+      data: { remaining: { increment: quantityToRestore.toNumber() } },
+    });
 
     // E1: Reconcile stock after reversal
     // Fix 24: Only count non-validated batches in stock reconciliation
     if (detail) {
-      const stockSum = await tx.$queryRaw`
-        SELECT COALESCE(SUM(remaining), 0) as total_remaining
-        FROM purchase_details
-        WHERE product_id = ${detail.productId}::uuid
-          AND remaining > 0
-          AND is_validated = false
-      `;
-      const fifoStock = new Decimal((stockSum as any[])[0]?.total_remaining ?? 0);
+      const stockAgg = await tx.purchaseDetail.aggregate({
+        where: {
+          productId: detail.productId,
+          remaining: { gt: 0 },
+          isValidated: false,
+        },
+        _sum: { remaining: true },
+      });
+      const fifoStock = new Decimal(stockAgg._sum.remaining ?? 0);
       await tx.product.update({
         where: { id: detail.productId },
         data: { stockActual: fifoStock.toNumber() },

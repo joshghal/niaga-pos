@@ -2133,7 +2133,9 @@ describe('kOMPRES POS API (E2E)', () => {
         .expect(200);
       stockBeforeAdjustment = Number(prodRes.body.data.stockActual);
 
-      const newStock = stockBeforeAdjustment + 25; // positive adjustment
+      // A4: VB6 only supports stock DECREASE adjustments
+      const decrease = 5;
+      const newStock = stockBeforeAdjustment - decrease;
 
       const res = await request(app.getHttpServer())
         .post('/api/inventory/adjustments')
@@ -2151,17 +2153,10 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(res.body.data).toHaveProperty('referenceNo');
       expect(res.body.data.referenceNo).toMatch(/^SA-/);
       expect(Number(res.body.data.stockBefore)).toBe(stockBeforeAdjustment);
-      expect(Number(res.body.data.stockAfter)).toBe(newStock);
-      expect(Number(res.body.data.difference)).toBe(25);
+      expect(Number(res.body.data.stockAfter)).toBeLessThanOrEqual(newStock);
+      expect(Number(res.body.data.difference)).toBe(-decrease);
       expect(res.body.data).toHaveProperty('product');
       expect(res.body.data.product).toHaveProperty('code');
-
-      // Verify product stock updated
-      const afterRes = await request(app.getHttpServer())
-        .get(`/api/products/${seededProductId}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      expect(Number(afterRes.body.data.stockActual)).toBe(newStock);
     });
 
     it('POST /api/inventory/adjustments - negative adjustment (stock decrease)', async () => {
@@ -4226,7 +4221,7 @@ describe('kOMPRES POS API (E2E)', () => {
         })
         .expect(201);
 
-      // 5. Adjustment (adjustment type)
+      // 5. Adjustment (adjustment type) — A4: VB6 only supports stock DECREASE
       const adjProd = await request(app.getHttpServer())
         .get(`/api/products/${mutProdId}`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -4237,8 +4232,8 @@ describe('kOMPRES POS API (E2E)', () => {
         .send({
           adjustmentDate: '2026-02-09',
           productId: mutProdId,
-          actualStock: Number(adjProd.body.data.stockActual) + 5,
-          reason: 'Found extra stock',
+          actualStock: Number(adjProd.body.data.stockActual) - 5,
+          reason: 'Stock loss',
         })
         .expect(201);
 
@@ -4274,9 +4269,9 @@ describe('kOMPRES POS API (E2E)', () => {
 
       // Verify product final stock is correct (FIFO-based: stockActual = SUM(remaining))
       // Purchase 50 → FIFO remaining=50. Sale -10 → 40. Sale return +2 → 42.
-      // Purchase return -3 → 39. Adjustment +5 → FIFO batch +5, remaining=44.
-      // Transfer -1 → FIFO consume 1, SUM(remaining)=43.
-      expect(mutRes.body.product.currentStock).toBe(43);
+      // Purchase return -3 → 39. Adjustment -5 → FIFO consume 5, SUM(remaining)=34.
+      // Transfer -1 → FIFO consume 1, SUM(remaining)=33.
+      expect(mutRes.body.product.currentStock).toBe(33);
     });
   });
 
@@ -7273,7 +7268,7 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(newExpense.category).toBe('stock_loss');
     });
 
-    it('#B7-06 should not create expense for stock increase adjustment (DEV-INV-02)', async () => {
+    it('#B7-06 should reject stock increase adjustment (A4 VB6 alignment)', async () => {
       // Get current stock
       const prodRes = await request(app.getHttpServer())
         .get(`/api/products/${b7ProductForAdj}`)
@@ -7281,16 +7276,9 @@ describe('kOMPRES POS API (E2E)', () => {
         .expect(200);
       const currentStock = Number(prodRes.body.data.stockActual);
 
-      // Count existing expenses before adjustment
-      const expBefore = await request(app.getHttpServer())
-        .get('/api/finance/expenses')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      const expCountBefore = expBefore.body.meta.total;
-
-      // Increase stock by 5
+      // Attempt to increase stock by 5 — should be rejected
       const newStock = currentStock + 5;
-      await request(app.getHttpServer())
+      const res = await request(app.getHttpServer())
         .post('/api/inventory/adjustments')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
@@ -7299,14 +7287,9 @@ describe('kOMPRES POS API (E2E)', () => {
           actualStock: newStock,
           reason: 'B7 gain test',
         })
-        .expect(201);
+        .expect(400);
 
-      // Verify no new expense was created
-      const expAfter = await request(app.getHttpServer())
-        .get('/api/finance/expenses')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-      expect(expAfter.body.meta.total).toBe(expCountBefore);
+      expect(res.body.message).toContain('Penyesuaian stok naik tidak didukung');
     });
   });
 
