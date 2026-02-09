@@ -8097,4 +8097,132 @@ describe('kOMPRES POS API (E2E)', () => {
         .expect(404);
     });
   });
+
+  // ===========================================================================
+  // Phase 4.7 Batch 7 — Packaging Margin Cascade (B6)
+  // ===========================================================================
+  describe('Phase 4.7 Batch 7 — Packaging Margin Cascade', () => {
+    let b7ChildId: string;
+    let b7ParentId: string;
+
+    it('#B7C-setup create parent + child product for cascade tests', async () => {
+      // Create parent product (unit: DUS) with sellPrice=0 (will be set by cascade)
+      const parentRes = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: 'B7-PARENT-DUS',
+          name: 'Parent DUS Product',
+          unit: 'DUS',
+          prices: [{ priceLevel: 1, sellPrice: 0 }],
+        })
+        .expect(201);
+      b7ParentId = parentRes.body.data.id;
+
+      // Create child product (unit: PCS, packQty=12, parentProductCode=B7-PARENT-DUS)
+      const childRes = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: 'B7-CHILD-PCS',
+          name: 'Child PCS Product',
+          unit: 'PCS',
+          parentProductCode: 'B7-PARENT-DUS',
+          packQuantity: 12,
+          prices: [{ priceLevel: 1, sellPrice: 15000 }],
+        })
+        .expect(201);
+      b7ChildId = childRes.body.data.id;
+    });
+
+    it('#B7C-01 purchase child updates parent costPrice = child / packQuantity', async () => {
+      // Purchase child @12000 → costPrice=12000, margin from priceLevel1=15000
+      await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-B7C-001',
+          purchaseDate: '2026-02-09',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: b7ChildId, purchasePrice: 12000, quantity: 100 }],
+        })
+        .expect(201);
+
+      // Verify child costPrice & margin
+      const childRes = await request(app.getHttpServer())
+        .get(`/api/products/${b7ChildId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(childRes.body.data.costPrice)).toBe(12000);
+      // Child margin = (15000/12000 - 1) × 100 = 25%
+      expect(Number(childRes.body.data.margin)).toBeCloseTo(25, 0);
+
+      // Verify parent costPrice = 12000 / 12 = 1000
+      const parentRes = await request(app.getHttpServer())
+        .get(`/api/products/${b7ParentId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(parentRes.body.data.costPrice)).toBe(1000);
+    });
+
+    it('#B7C-02 parent margin = child margin × 1.5', async () => {
+      // Child margin ≈ 25%, parent margin = 25 × 1.5 = 37.5%
+      const parentRes = await request(app.getHttpServer())
+        .get(`/api/products/${b7ParentId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(parentRes.body.data.margin)).toBeCloseTo(37.5, 0);
+    });
+
+    it('#B7C-03 parent sellPrice updated when currently 0', async () => {
+      // Parent had sellPrice=0, cascade should set it = costPrice × (1 + margin/100)
+      // = 1000 × 1.375 = 1375 (rounded to 0 decimals)
+      const parentRes = await request(app.getHttpServer())
+        .get(`/api/products/${b7ParentId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      const parentPriceLevel1 = parentRes.body.data.prices.find((p: any) => p.priceLevel === 1);
+      expect(Number(parentPriceLevel1.sellPrice)).toBe(1375);
+    });
+
+    it('#B7C-04 parent sellPrice unchanged when already set', async () => {
+      // Parent now has sellPrice=1375. Purchase child again → parent sellPrice should NOT change
+      await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-B7C-002',
+          purchaseDate: '2026-02-09',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: b7ChildId, purchasePrice: 11000, quantity: 50 }],
+        })
+        .expect(201);
+
+      const parentRes = await request(app.getHttpServer())
+        .get(`/api/products/${b7ParentId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      const parentPriceLevel1 = parentRes.body.data.prices.find((p: any) => p.priceLevel === 1);
+      // sellPrice should remain 1375 (not recalculated since it's > 0)
+      expect(Number(parentPriceLevel1.sellPrice)).toBe(1375);
+    });
+
+    it('#B7C-05 no crash when product has no parent', async () => {
+      // Purchase a product with no parentProductCode → should succeed without cascade errors
+      const res = await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-B7C-003',
+          purchaseDate: '2026-02-09',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: b7ParentId, purchasePrice: 900, quantity: 10 }],
+        })
+        .expect(201);
+      expect(res.body.message).toBeDefined();
+    });
+  });
 });

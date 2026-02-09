@@ -450,6 +450,59 @@ export class PurchasesService {
         }
       }
 
+      // B6: Packaging margin cascade — walk UP parentProductCode chain
+      // VB6: each parent level gets costPrice = child / packQty, margin = child margin × 1.5
+      let cascadeProductId = detail.productId;
+      let cascadeCostPrice = newCostPrice;
+      let cascadeMargin = margin;
+
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const cascadeProduct = await tx.product.findUnique({
+          where: { id: cascadeProductId },
+          select: { parentProductCode: true, packQuantity: true },
+        });
+        if (!cascadeProduct?.parentProductCode) break;
+
+        const parentProduct2 = await tx.product.findFirst({
+          where: { code: cascadeProduct.parentProductCode, isActive: true },
+          select: { id: true, code: true },
+        });
+        if (!parentProduct2) break;
+
+        const parentCostPrice = cascadeCostPrice.div(
+          new Decimal(cascadeProduct.packQuantity?.toString() ?? '1'),
+        ).toDecimalPlaces(2);
+        const parentMargin = cascadeMargin.mul(1.5).toDecimalPlaces(2);
+
+        await tx.product.update({
+          where: { id: parentProduct2.id },
+          data: {
+            costPrice: parentCostPrice.toNumber(),
+            margin: parentMargin.toNumber(),
+          },
+        });
+
+        // Only update parent sellPrice (priceLevel1) if currently 0
+        const parentPrice1 = await tx.productPrice.findFirst({
+          where: { productId: parentProduct2.id, priceLevel: 1 },
+        });
+        if (parentPrice1 && Number(parentPrice1.sellPrice) === 0) {
+          const newSellPrice = parentCostPrice.mul(
+            new Decimal(1).plus(parentMargin.div(100)),
+          ).toDecimalPlaces(0);
+          await tx.productPrice.update({
+            where: { id: parentPrice1.id },
+            data: { sellPrice: newSellPrice.toNumber() },
+          });
+        }
+
+        // Move up the chain
+        cascadeProductId = parentProduct2.id;
+        cascadeCostPrice = parentCostPrice;
+        cascadeMargin = parentMargin;
+      }
+
       // DEV-PUR-06: Auto packaging conversion after purchase
       // If purchased product has children, recalculate child stock from FIFO
       try {
