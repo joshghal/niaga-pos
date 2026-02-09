@@ -12,6 +12,7 @@ import { FinanceService } from '../finance/finance.service';
 import { PackagingService } from '../products/packaging.service';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
 import { QueryPurchaseDto } from './dto/query-purchase.dto';
+import { recalculateSupplierAp } from '../../common/helpers/balance-recalculation.helper';
 
 /** Shape returned by paginated queries (mirrors @kompres/shared PaginatedResult). */
 export interface PaginatedResult<T> {
@@ -482,44 +483,9 @@ export class PurchasesService {
       }
     }
 
-    // ----------------------------------------------------------------
-    // DEV-PUR-01: SUM-based AP — recalculate from all unpaid invoices
-    // VB6 recalculates total AP instead of incrementing
-    // ----------------------------------------------------------------
+    // A2: SUM-based AP recalculation using helper (VB6 alignment)
     if (dto.purchaseType === 'kredit') {
-      const [unpaidPurchases, dpSum, totalPayments] = await Promise.all([
-        tx.purchaseHeader.aggregate({
-          where: {
-            supplierId: dto.supplierId,
-            settlement: { not: 'lunas' },
-          },
-          _sum: { total: true },
-        }),
-        tx.purchaseHeader.aggregate({
-          where: {
-            supplierId: dto.supplierId,
-            settlement: { not: 'lunas' },
-          },
-          _sum: { downPayment: true },
-        }),
-        tx.payablePayment.aggregate({
-          where: {
-            purchaseHeader: { supplierId: dto.supplierId },
-          },
-          _sum: { amount: true },
-        }),
-      ]);
-
-      const totalAp = new Decimal(unpaidPurchases._sum.total ?? 0)
-        .minus(new Decimal(dpSum._sum.downPayment ?? 0))
-        .minus(new Decimal(totalPayments._sum.amount ?? 0));
-
-      await tx.supplier.update({
-        where: { id: dto.supplierId },
-        data: {
-          outstandingAp: Math.max(0, totalAp.toDecimalPlaces(2).toNumber()),
-        },
-      });
+      await recalculateSupplierAp(tx, dto.supplierId);
     }
 
     // Update supplier totalPurchases

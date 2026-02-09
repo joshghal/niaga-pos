@@ -2741,6 +2741,7 @@ describe('kOMPRES POS API (E2E)', () => {
     let receivableGiroId: string;
     let payableGiroId: string;
     let giroCustomerId: string;
+    let giroSaleId: string;
 
     beforeAll(async () => {
       // Create a customer for giro tests
@@ -2751,11 +2752,30 @@ describe('kOMPRES POS API (E2E)', () => {
           code: 'E2E-GIRO',
           name: 'Giro Test Customer',
           creditLimit: 5000000,
-          outstandingAr: 200000,
           priceType: 1,
         })
         .expect(201);
       giroCustomerId = custRes.body.data.id;
+
+      // Create a kredit sale so that SUM-based AR recalculation sees actual invoices
+      // This creates AR = 200000 (total) - 0 (DP) = 200000
+      const saleRes = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-01-15',
+          paymentType: 'kredit',
+          customerId: giroCustomerId,
+          items: [
+            {
+              productId: seededProductId,
+              quantity: 2,
+              sellPrice: 100000,
+            },
+          ],
+        })
+        .expect(201);
+      giroSaleId = saleRes.body.data.id;
     });
 
     // ------------------------------------------------------------------
@@ -2768,6 +2788,7 @@ describe('kOMPRES POS API (E2E)', () => {
         .send({
           giroNumber: 'GR-001',
           customerId: giroCustomerId,
+          saleHeaderId: giroSaleId,
           amount: 100000,
           dueDate: '2026-03-15',
           recipient: 'Toko ABC',
@@ -2798,7 +2819,8 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(res.body.data.status).toBe('cair');
       expect(res.body.data).toHaveProperty('receivedDate');
 
-      // Customer AR should decrease by giro amount (100000)
+      // A1: SUM-based AR — after giro clear (100000) on a 200000 invoice,
+      // totalPaid becomes 100000, remaining = 100000 → still belum_lunas → AR = 100000
       const arAfter = await request(app.getHttpServer())
         .get(`/api/customers/${giroCustomerId}`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -2859,14 +2881,46 @@ describe('kOMPRES POS API (E2E)', () => {
     // ------------------------------------------------------------------
     // Payable Giro (hutang)
     // ------------------------------------------------------------------
+    let giroKreditPurchaseId: string;
+    let giroSupplierId: string;
+
     it('POST /api/payments/giros/payables - should create payable giro (201)', async () => {
+      // Create a dedicated supplier for giro payable tests
+      const supRes = await request(app.getHttpServer())
+        .post('/api/suppliers')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ code: 'GP-SUP', name: 'Giro Payable Supplier' })
+        .expect(201);
+      giroSupplierId = supRes.body.data.id;
+
+      // Create a kredit purchase so SUM-based AP recalculation works
+      const purRes = await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-GIRO-PAY-001',
+          purchaseDate: '2026-01-15',
+          supplierId: giroSupplierId,
+          purchaseType: 'kredit',
+          details: [
+            {
+              productId: seededProductId,
+              purchasePrice: 6000,
+              quantity: 50,
+            },
+          ],
+        })
+        .expect(201);
+      giroKreditPurchaseId = purRes.body.data.id;
+
       const res = await request(app.getHttpServer())
         .post('/api/payments/giros/payables')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
           giroNumber: 'GP-001',
-          supplierId: seededSupplierId,
-          amount: 300000,
+          supplierId: giroSupplierId,
+          purchaseHeaderId: giroKreditPurchaseId,
+          amount: 200000,
           dueDate: '2026-03-20',
           payer: 'Toko Kita',
         })
@@ -2874,13 +2928,13 @@ describe('kOMPRES POS API (E2E)', () => {
 
       expect(res.body.data.giroNumber).toBe('GP-001');
       expect(res.body.data.status).toBe('belum_cair');
-      expect(Number(res.body.data.amount)).toBe(300000);
+      expect(Number(res.body.data.amount)).toBe(200000);
       payableGiroId = res.body.data.id;
     });
 
     it('PATCH /api/payments/giros/payables/:id/clear - should clear giro and reduce AP (200)', async () => {
       const supBefore = await request(app.getHttpServer())
-        .get(`/api/suppliers/${seededSupplierId}`)
+        .get(`/api/suppliers/${giroSupplierId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
       const apBeforeVal = Number(supBefore.body.outstandingAp);
@@ -2892,12 +2946,13 @@ describe('kOMPRES POS API (E2E)', () => {
 
       expect(res.body.data.status).toBe('cair');
 
-      // Supplier AP should decrease by 300000
+      // A2: SUM-based AP — kredit purchase total=300000, after giro clear 200000,
+      // the purchase may flip to lunas or remain belum_lunas, AP recalculated from SUM
       const supAfter = await request(app.getHttpServer())
-        .get(`/api/suppliers/${seededSupplierId}`)
+        .get(`/api/suppliers/${giroSupplierId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
-      expect(Number(supAfter.body.outstandingAp)).toBe(apBeforeVal - 300000);
+      expect(Number(supAfter.body.outstandingAp)).toBe(apBeforeVal - 200000);
     });
 
     it('GET /api/payments/giros/payables - should return paginated list', async () => {
@@ -4327,37 +4382,80 @@ describe('kOMPRES POS API (E2E)', () => {
     // TEST P2: Giro clear reduces customer AR
     // ------------------------------------------------------------------
     it('#P2 Giro clearing: create giro → clear → customer AR decreases', async () => {
-      // Get customer AR before
+      // Create product + stock for this test
+      const p2ProdRes = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ code: 'E2E-P2-GIRO', name: 'P2 Giro Test Prod', unit: 'PCS' })
+        .expect(201);
+      const p2ProdId = p2ProdRes.body.data.id;
+
+      await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-P2-GIRO-001',
+          purchaseDate: '2026-02-10',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: p2ProdId, purchasePrice: 500, quantity: 20 }],
+        })
+        .expect(201);
+
+      // Create dedicated customer for isolation
+      const p2CustRes = await request(app.getHttpServer())
+        .post('/api/customers')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ code: 'C-P2-GIRO', name: 'P2 Giro Customer', priceType: 1, creditLimit: 100000 })
+        .expect(201);
+      const p2CustomerId = p2CustRes.body.data.id;
+
+      // Create kredit sale: 10 × 1000 = 10000, no DP
+      const saleRes = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-10',
+          customerId: p2CustomerId,
+          paymentType: 'kredit',
+          dueDate: '2026-03-10',
+          items: [{ productId: p2ProdId, sellPrice: 1000, quantity: 10 }],
+        })
+        .expect(201);
+      const p2SaleId = saleRes.body.data.id;
+
+      // Verify AR = 10000
       const custBefore = await request(app.getHttpServer())
-        .get(`/api/customers/${seededCustomerId}`)
+        .get(`/api/customers/${p2CustomerId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
-      const arBefore = Number(custBefore.body.outstandingAr);
+      expect(Number(custBefore.body.outstandingAr)).toBe(10000);
 
-      // Create a receivable giro for 5000
+      // Create receivable giro for 5000 linked to the sale
       const giroRes = await request(app.getHttpServer())
         .post('/api/payments/giros/receivables')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
           giroNumber: 'GR-P4-INT-001',
-          customerId: seededCustomerId,
+          customerId: p2CustomerId,
           amount: 5000,
           dueDate: '2026-03-15',
+          saleHeaderId: p2SaleId,
         })
         .expect(201);
 
-      // Clear giro
+      // Clear giro → totalPaid increases → AR recalculates
       await request(app.getHttpServer())
         .patch(`/api/payments/giros/receivables/${giroRes.body.data.id}/clear`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
 
-      // Customer AR should decrease by 5000
+      // Customer AR should decrease by 5000 (10000 - 5000 = 5000)
       const custAfter = await request(app.getHttpServer())
-        .get(`/api/customers/${seededCustomerId}`)
+        .get(`/api/customers/${p2CustomerId}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
-      expect(Number(custAfter.body.outstandingAr)).toBe(arBefore - 5000);
+      expect(Number(custAfter.body.outstandingAr)).toBe(5000);
     });
 
     // ------------------------------------------------------------------

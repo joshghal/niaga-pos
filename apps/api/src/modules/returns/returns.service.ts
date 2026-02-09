@@ -12,6 +12,10 @@ import { FinanceService } from '../finance/finance.service';
 import { CreateSaleReturnDto } from './dto/create-sale-return.dto';
 import { CreatePurchaseReturnDto } from './dto/create-purchase-return.dto';
 import { QueryReturnDto } from './dto/query-return.dto';
+import {
+  recalculateCustomerAr,
+  recalculateSupplierAp,
+} from '../../common/helpers/balance-recalculation.helper';
 
 export interface PaginatedResult<T> {
   data: T[];
@@ -244,17 +248,8 @@ export class ReturnsService {
               },
             },
           });
-          // If sale was kredit, reduce AR
-          if (sale.paymentType === 'kredit') {
-            await tx.customer.update({
-              where: { id: sale.customerId },
-              data: {
-                outstandingAr: {
-                  decrement: returnValue.toDecimalPlaces(2).toNumber(),
-                },
-              },
-            });
-          }
+          // A1: SUM-based AR recalculation (VB6 alignment)
+          await recalculateCustomerAr(tx, sale.customerId);
 
           // Fix 28: Reverse earned points proportionally on sale return
           // VB6: FrmReturPenjualan.frm:1447-1451
@@ -904,53 +899,9 @@ export class ReturnsService {
           }
         }
 
-        // Fix 17: Complex AP recalculation — VB6: FrmReturPembelian.frm:1309-1352
-        // Recalculate AP = header.total - header.downPayment - SUM(payments) - SUM(returns)
-        // Clamp to min 0, then adjust supplier.outstandingAp by the difference
+        // A2: SUM-based AP recalculation (VB6 alignment)
         if (purchase.purchaseType === 'kredit') {
-          const apPayments = await tx.payablePayment.aggregate({
-            where: { purchaseHeaderId: dto.purchaseHeaderId! },
-            _sum: { amount: true },
-          });
-          const apReturns = await tx.purchaseReturn.aggregate({
-            where: { purchaseHeaderId: dto.purchaseHeaderId! },
-            _sum: { returnValue: true },
-          });
-
-          // Use the UPDATED header total (after decrement above)
-          const updatedHeader = await tx.purchaseHeader.findUnique({
-            where: { id: dto.purchaseHeaderId! },
-            select: { total: true, downPayment: true },
-          });
-
-          const headerTotal = new Decimal(updatedHeader!.total.toString());
-          const headerDp = new Decimal(updatedHeader!.downPayment.toString());
-          const paidSoFar = new Decimal(apPayments._sum.amount?.toString() ?? '0');
-          const returnedSoFar = new Decimal(apReturns._sum.returnValue?.toString() ?? '0');
-
-          // New outstanding for this header = total - dp - paid - returned (clamped to 0)
-          const newOutstanding = Decimal.max(
-            headerTotal.minus(headerDp).minus(paidSoFar).minus(returnedSoFar),
-            new Decimal(0),
-          );
-
-          // Old outstanding (before this return) = total - dp - paid - (returned - thisReturn)
-          const oldOutstanding = Decimal.max(
-            headerTotal.minus(headerDp).minus(paidSoFar).minus(returnedSoFar.minus(returnValue)),
-            new Decimal(0),
-          );
-
-          const difference = oldOutstanding.minus(newOutstanding);
-          if (difference.gt(0)) {
-            await tx.supplier.update({
-              where: { id: purchase.supplierId },
-              data: {
-                outstandingAp: {
-                  decrement: difference.toDecimalPlaces(2).toNumber(),
-                },
-              },
-            });
-          }
+          await recalculateSupplierAp(tx, purchase.supplierId);
         }
 
         // DEV-PRET-05: Decrement supplier.totalPurchases on return

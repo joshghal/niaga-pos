@@ -22,6 +22,10 @@ import {
   CreatePayableGiroDto,
 } from './dto/create-giro.dto';
 import { QueryGiroDto } from './dto/query-giro.dto';
+import {
+  recalculateCustomerAr,
+  recalculateSupplierAp,
+} from '../../common/helpers/balance-recalculation.helper';
 
 export interface PaginatedResult<T> {
   data: T[];
@@ -192,13 +196,8 @@ export class PaymentsService {
         data: saleUpdate,
       });
 
-      // Reduce customer outstanding AR
-      await tx.customer.update({
-        where: { id: sale.customerId! },
-        data: {
-          outstandingAr: { decrement: paymentAmount.toNumber() },
-        },
-      });
+      // A1: SUM-based AR recalculation (VB6 alignment)
+      await recalculateCustomerAr(tx, sale.customerId!);
 
       // VB6: FrmPiutang.frm line 2596 — every cash AR payment creates a Kas Masuk entry
       // EXCEPTION: deposit payments create a Deposit debit instead (no Kas entry)
@@ -434,13 +433,8 @@ export class PaymentsService {
         });
       }
 
-      // Reduce supplier outstanding AP
-      await tx.supplier.update({
-        where: { id: purchase.supplierId },
-        data: {
-          outstandingAp: { decrement: paymentAmount.toNumber() },
-        },
-      });
+      // A2: SUM-based AP recalculation (VB6 alignment)
+      await recalculateSupplierAp(tx, purchase.supplierId);
 
       // VB6: FrmHutang.frm line 2381 — "Kas" checkbox creates Kas Keluar
       if (dto.createKasEntry !== false) {
@@ -725,13 +719,9 @@ export class PaymentsService {
         },
       });
 
-      // Reduce customer AR when giro is cleared
-      await tx.customer.update({
-        where: { id: giro.customerId },
-        data: {
-          outstandingAr: { decrement: Number(giro.amount) },
-        },
-      });
+      // A1: SUM-based AR recalculation after giro clearing (VB6 alignment)
+      // Note: recalculation happens AFTER sale header totalPaid is updated below
+      // so we defer it to after the sale header update
 
       // VB6: FrmGiro.frm lines 1041-1068 — giro clearing updates linked sale header
       // Updates Penjualan_Umum.Terbayar += NilaiGiro, and if fully paid, sets Pelunasan = 'Lunas'
@@ -765,6 +755,9 @@ export class PaymentsService {
           });
         }
       }
+
+      // A1: SUM-based AR recalculation (VB6 alignment) — after sale header updated
+      await recalculateCustomerAr(tx, giro.customerId);
 
       this.logger.log(
         `Giro piutang ${giro.giroNumber} dicairkan — Rp ${giro.amount} oleh ${operator}`,
@@ -937,14 +930,6 @@ export class PaymentsService {
         },
       });
 
-      // Reduce supplier AP when giro is cleared
-      await tx.supplier.update({
-        where: { id: giro.supplierId },
-        data: {
-          outstandingAp: { decrement: Number(giro.amount) },
-        },
-      });
-
       // VB6: FrmGiro.frm — giro clearing updates linked purchase header
       // VB6 does NOT create a Kas entry on giro clearing
       if (giro.purchaseHeaderId) {
@@ -978,6 +963,9 @@ export class PaymentsService {
           }
         }
       }
+
+      // A2: SUM-based AP recalculation (VB6 alignment)
+      await recalculateSupplierAp(tx, giro.supplierId);
 
       this.logger.log(
         `Giro hutang ${giro.giroNumber} dicairkan — Rp ${giro.amount} oleh ${operator}`,
@@ -1106,13 +1094,8 @@ export class PaymentsService {
         totalSettled = totalSettled.plus(outstanding);
       }
 
-      // Reduce customer AR by total settled
-      if (totalSettled.gt(0)) {
-        await tx.customer.update({
-          where: { id: dto.customerId },
-          data: { outstandingAr: { decrement: totalSettled.toNumber() } },
-        });
-      }
+      // A1: SUM-based AR recalculation (VB6 alignment)
+      await recalculateCustomerAr(tx, dto.customerId);
 
       return {
         customer,

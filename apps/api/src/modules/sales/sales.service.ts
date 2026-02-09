@@ -14,6 +14,7 @@ import { LoyaltyService } from '../loyalty/loyalty.service';
 import { PackagingService } from '../products/packaging.service';
 import { CreateSaleDto } from './dto/create-sale.dto';
 import { QuerySaleDto } from './dto/query-sale.dto';
+import { recalculateCustomerAr } from '../../common/helpers/balance-recalculation.helper';
 
 export interface PaginatedResult<T> {
   data: T[];
@@ -395,24 +396,16 @@ export class SalesService {
 
         // Update customer if specified
         if (dto.customerId) {
-          const updateData: any = {
-            totalPurchases: {
-              increment: total.toDecimalPlaces(2).toNumber(),
-            },
-          };
-          if (dto.paymentType === 'kredit') {
-            const arIncrease = total
-              .minus(downPayment)
-              .toDecimalPlaces(2)
-              .toNumber();
-            if (arIncrease > 0) {
-              updateData.outstandingAr = { increment: arIncrease };
-            }
-          }
           await tx.customer.update({
             where: { id: dto.customerId },
-            data: updateData,
+            data: {
+              totalPurchases: {
+                increment: total.toDecimalPlaces(2).toNumber(),
+              },
+            },
           });
+          // A1: SUM-based AR recalculation (VB6 alignment)
+          await recalculateCustomerAr(tx, dto.customerId);
         }
 
         // A2: Auto Kas posting — VB6: MdlPenjualan.bas lines 237-251
@@ -691,23 +684,7 @@ export class SalesService {
           // E1: stockActual is reconciled by reverseFifo (FIFO sums)
         }
 
-        // If was kredit, reduce customer AR
-        if (sale.customerId && sale.paymentType === 'kredit') {
-          const arReduction = new Decimal(sale.total)
-            .minus(new Decimal(sale.downPayment))
-            .toDecimalPlaces(2)
-            .toNumber();
-          if (arReduction > 0) {
-            await tx.customer.update({
-              where: { id: sale.customerId },
-              data: {
-                outstandingAr: { decrement: arReduction },
-              },
-            });
-          }
-        }
-
-        // Reduce customer totalPurchases
+        // Reduce customer totalPurchases and recalculate AR
         if (sale.customerId) {
           await tx.customer.update({
             where: { id: sale.customerId },
@@ -715,6 +692,8 @@ export class SalesService {
               totalPurchases: { decrement: Number(sale.total) },
             },
           });
+          // A1: SUM-based AR recalculation (VB6 alignment)
+          await recalculateCustomerAr(tx, sale.customerId);
         }
 
         // Create cancellation record (keeps sale header for audit trail)
