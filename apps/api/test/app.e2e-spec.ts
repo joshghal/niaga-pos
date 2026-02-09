@@ -8225,4 +8225,196 @@ describe('kOMPRES POS API (E2E)', () => {
       expect(res.body.message).toBeDefined();
     });
   });
+
+  // ===========================================================================
+  // Phase 4.7 Batch 8 — Integration Tests & Final Validation
+  // ===========================================================================
+  describe('Phase 4.7 Batch 8 — Integration Tests', () => {
+    let int1ProdId: string;
+    let int1CustId: string;
+
+    it('#INT-setup create product + customer for integration tests', async () => {
+      const prodRes = await request(app.getHttpServer())
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          code: 'INT-PROD-001',
+          name: 'Integration Test Product',
+          unit: 'PCS',
+          prices: [
+            { priceLevel: 1, sellPrice: 10000 },
+            { priceLevel: 2, sellPrice: 9000 },
+          ],
+        })
+        .expect(201);
+      int1ProdId = prodRes.body.data.id;
+
+      // Stock it
+      await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-INT-001',
+          purchaseDate: '2026-02-09',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: int1ProdId, purchasePrice: 5000, quantity: 500 }],
+        })
+        .expect(201);
+
+      const custRes = await request(app.getHttpServer())
+        .post('/api/customers')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ code: 'C-INT-001', name: 'Integration Customer', priceType: 2, creditLimit: 1000000 })
+        .expect(201);
+      int1CustId = custRes.body.data.id;
+    });
+
+    it('#INT-01 full AR lifecycle with SUM-based recalculation', async () => {
+      // Create kredit sale → total = 9000 × 10 = 90000
+      const saleRes = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-09',
+          paymentType: 'kredit',
+          customerId: int1CustId,
+          downPayment: 10000,
+          items: [{ productId: int1ProdId, sellPrice: 9000, quantity: 10 }],
+        })
+        .expect(201);
+      const saleId = saleRes.body.data.id;
+      expect(Number(saleRes.body.data.total)).toBe(90000);
+
+      // AR should be 90000 - 10000 = 80000 (total - totalPaid, where totalPaid=DP for kredit)
+      const cust1 = await request(app.getHttpServer())
+        .get(`/api/customers/${int1CustId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(cust1.body.outstandingAr)).toBe(80000);
+
+      // Partial payment 30000
+      await request(app.getHttpServer())
+        .post('/api/payments/receivables')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ saleHeaderId: saleId, amount: 30000, paymentDate: '2026-02-09' })
+        .expect(201);
+
+      // AR should now be 90000 - 40000 = 50000 (SUM-based)
+      const cust2 = await request(app.getHttpServer())
+        .get(`/api/customers/${int1CustId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(cust2.body.outstandingAr)).toBe(50000);
+
+      // Full remaining payment 50000
+      await request(app.getHttpServer())
+        .post('/api/payments/receivables')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ saleHeaderId: saleId, amount: 50000, paymentDate: '2026-02-09' })
+        .expect(201);
+
+      // AR should be 0 and settlement = lunas
+      const cust3 = await request(app.getHttpServer())
+        .get(`/api/customers/${int1CustId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(cust3.body.outstandingAr)).toBe(0);
+    });
+
+    it('#INT-02 batch settlement without payment records', async () => {
+      // Create 2 kredit sales with PAST MONTH date (batch settle only targets old invoices)
+      const sale1 = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-01-10',
+          paymentType: 'kredit',
+          customerId: int1CustId,
+          downPayment: 0,
+          items: [{ productId: int1ProdId, sellPrice: 9000, quantity: 5 }],
+        })
+        .expect(201);
+
+      const sale2 = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-01-15',
+          paymentType: 'kredit',
+          customerId: int1CustId,
+          downPayment: 0,
+          items: [{ productId: int1ProdId, sellPrice: 9000, quantity: 3 }],
+        })
+        .expect(201);
+
+      // AR should be (45000 + 27000) = 72000
+      const custBefore = await request(app.getHttpServer())
+        .get(`/api/customers/${int1CustId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(custBefore.body.outstandingAr)).toBe(72000);
+
+      // Batch settle all
+      const settleRes = await request(app.getHttpServer())
+        .post('/api/payments/receivables/batch')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ customerId: int1CustId, paymentDate: '2026-02-09' })
+        .expect(201);
+      expect(settleRes.body.data.settledInvoices.length).toBe(2);
+
+      // AR = 0
+      const custAfter = await request(app.getHttpServer())
+        .get(`/api/customers/${int1CustId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(Number(custAfter.body.outstandingAr)).toBe(0);
+    });
+
+    it('#INT-03 optional gates default to no side effects', async () => {
+      // Purchase tunai WITHOUT createKasEntry → no kas
+      const purchRes = await request(app.getHttpServer())
+        .post('/api/purchases')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          invoiceNumber: 'PB-INT-GATE',
+          purchaseDate: '2026-02-09',
+          supplierId: seededSupplierId,
+          purchaseType: 'tunai',
+          details: [{ productId: int1ProdId, purchasePrice: 5000, quantity: 10 }],
+        })
+        .expect(201);
+      expect(purchRes.body.data.hasKasEntry).toBeFalsy();
+    });
+
+    it('#INT-04 sale with price level resolution end-to-end', async () => {
+      // int1CustId has priceType=2 → should resolve priceLevel2=9000
+      const res = await request(app.getHttpServer())
+        .post('/api/sales')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          saleDate: '2026-02-09',
+          paymentType: 'tunai',
+          customerId: int1CustId,
+          items: [{ productId: int1ProdId, quantity: 7 }],
+        })
+        .expect(201);
+      // 9000 × 7 = 63000
+      expect(Number(res.body.data.total)).toBe(63000);
+    });
+
+    it('#INT-05 transfer to any customer (no branch restriction)', async () => {
+      // int1CustId is a regular customer (not branch) → transfer should succeed
+      const res = await request(app.getHttpServer())
+        .post('/api/inventory/transfers')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          transferDate: '2026-02-09',
+          destinationCustomerId: int1CustId,
+          items: [{ productId: int1ProdId, quantity: 2 }],
+        })
+        .expect(201);
+      expect(res.body.data).toBeDefined();
+    });
+  });
 });
