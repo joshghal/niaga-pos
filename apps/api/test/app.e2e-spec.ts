@@ -5127,13 +5127,14 @@ describe('kOMPRES POS API (E2E)', () => {
         })
         .expect(201);
 
-      // All 3 invoices should be force-settled
-      expect(batchRes.body.data.payments.length).toBe(3);
+      // A5: All 3 invoices should be force-settled WITHOUT payment records
+      expect(batchRes.body.data.settledInvoices.length).toBe(3);
       expect(batchRes.body.data.totalSettled).toBe(15000);
-      // All invoices fully paid (force-settle)
-      expect(batchRes.body.data.payments[0].isFullyPaid).toBe(true);
-      expect(batchRes.body.data.payments[1].isFullyPaid).toBe(true);
-      expect(batchRes.body.data.payments[2].isFullyPaid).toBe(true);
+      // Each settled invoice has amountSettled
+      for (const inv of batchRes.body.data.settledInvoices) {
+        expect(inv.amountSettled).toBe(5000);
+        expect(inv).toHaveProperty('invoiceNumber');
+      }
     });
 
     // ====================================================================
@@ -7249,6 +7250,7 @@ describe('kOMPRES POS API (E2E)', () => {
           productId: b7ProductForAdj,
           actualStock: newStock,
           reason: 'B7 loss test',
+          createExpense: true,
         })
         .expect(201);
 

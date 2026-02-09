@@ -1041,9 +1041,11 @@ export class PaymentsService {
         },
       });
 
-      const payments: any[] = [];
+      const settledInvoices: any[] = [];
       let totalSettled = new Decimal(0);
 
+      // A5: VB6 alignment — batch settlement does NOT create payment records
+      // VB6: FrmPiutang.frm Lunas_Click() just forces Pelunasan='Lunas' without payment entries
       for (const invoice of invoices) {
         const totalPaid = invoice.receivablePayments.reduce(
           (sum, p) => sum.plus(new Decimal(p.amount)),
@@ -1055,40 +1057,20 @@ export class PaymentsService {
           .minus(totalPaid);
         if (outstanding.lte(0)) continue;
 
-        const receiptNumber = await this.generateReceivableReceiptNumber(
-          tx,
-          new Date(dto.paymentDate),
-        );
-
-        const payment = await tx.receivablePayment.create({
-          data: {
-            receiptNumber,
-            saleHeaderId: invoice.id,
-            paymentDate: new Date(dto.paymentDate),
-            amount: outstanding.toNumber(),
-            paymentMethod: dto.paymentMethod ?? null,
-            operator,
-          },
-        });
-
-        // Force settle to lunas + update totalPaid (Fix 33: consistent with VB6 Terbayar)
+        // Force settle to lunas + update totalPaid
         await tx.saleHeader.update({
           where: { id: invoice.id },
           data: {
             settlement: 'lunas',
-            totalPaid: { increment: outstanding.toNumber() },
+            totalPaid: new Decimal(invoice.total).toNumber(),
           },
         });
 
-        // VB6: Lunas_Click does NOT create kas masuk entries when force-settling debts
-        // Only individual AR payments create kas entries — batch settlement skips this
-
-        payments.push({
-          ...payment,
+        settledInvoices.push({
+          invoiceId: invoice.id,
           invoiceNumber: invoice.invoiceNumber,
           invoiceTotal: Number(invoice.total),
-          amountApplied: outstanding.toNumber(),
-          isFullyPaid: true,
+          amountSettled: outstanding.toNumber(),
         });
 
         totalSettled = totalSettled.plus(outstanding);
@@ -1100,7 +1082,7 @@ export class PaymentsService {
       return {
         customer,
         totalSettled: totalSettled.toNumber(),
-        payments,
+        settledInvoices,
       };
     });
   }

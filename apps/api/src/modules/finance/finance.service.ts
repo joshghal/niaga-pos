@@ -399,28 +399,30 @@ export class FinanceService {
         },
       });
 
-      // VB6: FrmDeposit.frm:406-426 — create kas masuk for credit, kas keluar for debit
-      if (creditAmount.gt(0)) {
-        await this.createCashEntryInTx(tx, {
-          date: new Date(dto.depositDate),
-          direction: 'masuk',
-          amount: creditAmount.toNumber(),
-          description: `Deposit pelanggan ${deposit.customer.name} - ${receiptNumber}`,
-          operator,
-          referenceType: 'customer_deposit',
-          referenceId: deposit.id,
-        });
-      }
-      if (debitAmount.gt(0)) {
-        await this.createCashEntryInTx(tx, {
-          date: new Date(dto.depositDate),
-          direction: 'keluar',
-          amount: debitAmount.toNumber(),
-          description: `Penarikan deposit ${deposit.customer.name} - ${receiptNumber}`,
-          operator,
-          referenceType: 'customer_deposit',
-          referenceId: deposit.id,
-        });
+      // B9: Kas entries for deposits — optional gate (VB6: FrmDeposit.frm:406-426)
+      if (dto.createKasEntry === true) {
+        if (creditAmount.gt(0)) {
+          await this.createCashEntryInTx(tx, {
+            date: new Date(dto.depositDate),
+            direction: 'masuk',
+            amount: creditAmount.toNumber(),
+            description: `Deposit pelanggan ${deposit.customer.name} - ${receiptNumber}`,
+            operator,
+            referenceType: 'customer_deposit',
+            referenceId: deposit.id,
+          });
+        }
+        if (debitAmount.gt(0)) {
+          await this.createCashEntryInTx(tx, {
+            date: new Date(dto.depositDate),
+            direction: 'keluar',
+            amount: debitAmount.toNumber(),
+            description: `Penarikan deposit ${deposit.customer.name} - ${receiptNumber}`,
+            operator,
+            referenceType: 'customer_deposit',
+            referenceId: deposit.id,
+          });
+        }
       }
 
       // DEV-FIN-12: Update Customer.depositBalance atomically

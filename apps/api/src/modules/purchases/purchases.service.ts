@@ -498,8 +498,8 @@ export class PurchasesService {
       },
     });
 
-    // DEV-PUR-05: Kas keluar for tunai purchases — VB6: FrmPembelian.frm:2859-2869
-    if (dto.purchaseType === 'tunai') {
+    // B8: Kas keluar for tunai purchases — optional gate (VB6: FrmPembelian.frm:2859-2869)
+    if (dto.purchaseType === 'tunai' && dto.createKasEntry === true) {
       await this.financeService.createCashEntryInTx(tx, {
         date: purchaseDate,
         direction: 'keluar',

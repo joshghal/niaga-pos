@@ -174,8 +174,8 @@ export class InventoryService {
         data: { stockActual: stockAfter.toNumber() },
       });
 
-      // DEV-INV-02: Create operational expense for stock loss (decrease only)
-      if (difference.lt(0) && totalCostConsumed.gt(0)) {
+      // B10: Expense for stock loss — optional gate (VB6: FrmPenyesuaianStok.frm)
+      if (difference.lt(0) && totalCostConsumed.gt(0) && dto.createExpense === true) {
         await tx.operationalExpense.create({
           data: {
             expenseDate: new Date(dto.adjustmentDate),

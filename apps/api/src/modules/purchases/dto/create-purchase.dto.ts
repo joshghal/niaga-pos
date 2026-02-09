@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsEnum,
   IsArray,
+  IsBoolean,
   ValidateNested,
   Min,
   MaxLength,
@@ -103,6 +104,10 @@ export class CreatePurchaseDto {
   @IsOptional()
   @IsString()
   taxInvoiceNo?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  createKasEntry?: boolean;
 
   @IsArray({ message: 'Detail pembelian harus berupa array' })
   @ValidateNested({ each: true })

@@ -2,6 +2,7 @@ import {
   IsString,
   IsNotEmpty,
   IsNumber,
+  IsBoolean,
   IsDateString,
   IsOptional,
 } from 'class-validator';
@@ -20,4 +21,8 @@ export class CreateStockAdjustmentDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  createExpense?: boolean;
 }

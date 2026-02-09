@@ -1,4 +1,4 @@
-import { IsDateString, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
 export class CreateCustomerDepositDto {
   @IsDateString({}, { message: 'Tanggal deposit tidak valid' })
@@ -24,4 +24,8 @@ export class CreateCustomerDepositDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  createKasEntry?: boolean;
 }

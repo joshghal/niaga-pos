@@ -86,7 +86,7 @@ export class PaymentsController {
     const result =
       await this.paymentsService.createBatchReceivablePayment(dto, operator);
     return {
-      message: `Pembayaran batch berhasil — ${result.payments.length} faktur terbayar`,
+      message: `Pembayaran batch berhasil — ${result.settledInvoices.length} faktur terbayar`,
       data: result,
     };
   }
