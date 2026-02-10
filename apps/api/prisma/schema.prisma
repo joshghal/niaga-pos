@@ -144,6 +144,8 @@ model Product {
   packQuantity      Decimal  @default(1) @map("pack_quantity") @db.Decimal(18, 4)
   defaultDiscount   Decimal  @default(0) @map("default_discount") @db.Decimal(5, 2)
   defaultSupplierId String?  @map("default_supplier_id") @db.Uuid
+  orderQty          Decimal  @default(0) @map("order_qty") @db.Decimal(18, 4)
+  orderDate         DateTime? @map("order_date") @db.Date
   isActive          Boolean  @default(true) @map("is_active")
   imageUrl          String?  @map("image_url") @db.Text
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
@@ -642,6 +644,7 @@ model CustomerDeposit {
 
 model CommissionPayment {
   id           String   @id @default(uuid()) @db.Uuid
+  referenceNo  String?  @map("reference_no") @db.VarChar(30)
   paymentDate  DateTime @map("payment_date") @db.Date
   salesmanId   String   @map("salesman_id") @db.Uuid
   saleHeaderId String?  @map("sale_header_id") @db.Uuid
@@ -732,6 +735,7 @@ model InvoiceCancellation {
   saleHeaderId    String   @map("sale_header_id") @db.Uuid
   reason          String   @db.Text
   operator        String   @db.VarChar(100)
+  cancelledItems  Json?    @map("cancelled_items") @db.JsonB
   cancelledAt     DateTime @default(now()) @map("cancelled_at") @db.Timestamptz()
 
   saleHeader SaleHeader @relation(fields: [saleHeaderId], references: [id])

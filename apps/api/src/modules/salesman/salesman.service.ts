@@ -202,6 +202,11 @@ export class SalesmanService {
       throw new NotFoundException(`Salesman dengan ID ${id} tidak ditemukan`);
     }
 
+    // DEV-P2-06: UMUM salesman cannot be deleted
+    if (existing.code === '0000') {
+      throw new BadRequestException('Salesman UMUM tidak bisa dihapus');
+    }
+
     // SALES-03: Block deletion if salesman has sale history (VB6: FrmSalesman.frm:1429-1435)
     const saleCount = await this.prisma.saleHeader.count({
       where: { salesmanId: id },

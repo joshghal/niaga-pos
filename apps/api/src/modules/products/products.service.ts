@@ -355,6 +355,7 @@ export class ProductsService {
           parentProductCode: productData.parentProductCode,
           packQuantity: productData.packQuantity ?? 1,
           defaultDiscount: productData.defaultDiscount ?? 0,
+          defaultSupplierId: productData.defaultSupplierId,
           imageUrl: productData.imageUrl,
         },
       });
@@ -467,6 +468,7 @@ export class ProductsService {
           ...(productData.parentProductCode !== undefined && { parentProductCode: productData.parentProductCode }),
           ...(productData.packQuantity !== undefined && { packQuantity: productData.packQuantity }),
           ...(productData.defaultDiscount !== undefined && { defaultDiscount: productData.defaultDiscount }),
+          ...(productData.defaultSupplierId !== undefined && { defaultSupplierId: productData.defaultSupplierId }),
           ...(productData.imageUrl !== undefined && { imageUrl: productData.imageUrl }),
         },
       });
@@ -528,6 +530,12 @@ export class ProductsService {
     await this.prisma.product.update({
       where: { id },
       data: { isActive: false },
+    });
+
+    // DEV-P1-03: Clear packaging references on child products
+    await this.prisma.product.updateMany({
+      where: { parentProductCode: product.code },
+      data: { parentProductCode: null, packQuantity: 1 },
     });
 
     return {

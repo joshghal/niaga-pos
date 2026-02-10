@@ -11,6 +11,7 @@ import { UserRole } from '@prisma/client';
 import { InventoryService } from './inventory.service';
 import { CreateStockAdjustmentDto } from './dto/create-stock-adjustment.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
+import { CreateTransferTypeDto } from './dto/create-transfer-type.dto';
 import {
   QueryStockAdjustmentDto,
   QueryTransferDto,
@@ -89,5 +90,24 @@ export class InventoryController {
   @Get('mutations')
   async getStockMutation(@Query() query: QueryStockMutationDto) {
     return this.inventoryService.getStockMutation(query);
+  }
+
+  // ------------------------------------------------------------------
+  // GET /api/inventory/transfer-types — list all transfer types
+  // ------------------------------------------------------------------
+  @Get('transfer-types')
+  async findTransferTypes() {
+    return this.inventoryService.findTransferTypes();
+  }
+
+  // ------------------------------------------------------------------
+  // POST /api/inventory/transfer-types — create transfer type (admin)
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Post('transfer-types')
+  @HttpCode(HttpStatus.CREATED)
+  async createTransferType(@Body() dto: CreateTransferTypeDto) {
+    const data = await this.inventoryService.createTransferType(dto);
+    return { message: 'Tipe transfer berhasil dibuat', data };
   }
 }

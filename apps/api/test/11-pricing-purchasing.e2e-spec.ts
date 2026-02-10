@@ -518,8 +518,8 @@ describe('11-pricing-purchasing', () => {
       expect(Number(res.body.data.total)).toBe(63000);
     });
 
-    it('#INT-05 transfer to any customer (no branch restriction)', async () => {
-      // int1CustId is a regular customer (not branch) → transfer should succeed
+    it('#INT-05 transfer to non-branch customer rejected (DEV-P1-05)', async () => {
+      // int1CustId is a regular customer (not branch) → transfer should be rejected
       const res = await request(server)
         .post('/api/inventory/transfers')
         .set('Authorization', `Bearer ${tokens.adminToken}`)
@@ -528,8 +528,8 @@ describe('11-pricing-purchasing', () => {
           destinationCustomerId: int1CustId,
           items: [{ productId: int1ProdId, quantity: 2 }],
         })
-        .expect(201);
-      expect(res.body.data).toBeDefined();
+        .expect(400);
+      expect(res.body.message).toContain('bukan cabang');
     });
   });
 

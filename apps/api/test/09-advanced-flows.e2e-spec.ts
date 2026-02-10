@@ -2913,8 +2913,8 @@ describe('Priority 2 Feature Tests', () => {
     expect(res.body.data.destination).toBe('Toko Cabang P2 Test');
   });
 
-  it('#P2-21d Transfer to non-branch customer succeeds (B12 VB6 alignment)', async () => {
-    await request(server)
+  it('#P2-21d Transfer to non-branch customer rejected (DEV-P1-05)', async () => {
+    const res = await request(server)
       .post('/api/inventory/transfers')
       .set('Authorization', `Bearer ${tokens.adminToken}`)
       .send({
@@ -2924,7 +2924,8 @@ describe('Priority 2 Feature Tests', () => {
           { productId: p2ProductId, quantity: 1 },
         ],
       })
-      .expect(201);
+      .expect(400);
+    expect(res.body.message).toContain('bukan cabang');
   });
 
   it('#P2-21e Transfer to non-existent customer fails (404)', async () => {

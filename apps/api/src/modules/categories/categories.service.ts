@@ -255,6 +255,16 @@ export class CategoriesService {
       );
     }
 
+    // DEV-P2-07: Check customer usage (category field on Customer)
+    const customerCount = await this.prisma.customer.count({
+      where: { category: existing.name },
+    });
+    if (customerCount > 0) {
+      throw new ConflictException(
+        `Tidak dapat menghapus kategori "${existing.name}" karena digunakan oleh ${customerCount} pelanggan`,
+      );
+    }
+
     return this.prisma.category.delete({
       where: { id },
     });

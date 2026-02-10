@@ -8,9 +8,7 @@ describe('12-constraints-guards', () => {
     server = await getServer();
   }, 30000);
 
-  afterAll(async () => {
-    await closeApp();
-  });
+  // closeApp moved to last test file (13-deviation-fixes)
 
   // ===========================================================================
   // Phase 4.9 — Post-Reassessment Deviation Fixes (TDD)

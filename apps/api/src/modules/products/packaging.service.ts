@@ -107,6 +107,31 @@ export class PackagingService {
 
     let remainingToConvert = new Decimal(parentsNeeded);
 
+    // DEV-P0-02: Create konversi PurchaseHeader audit record
+    // Use supplier from first consumed parent batch's purchase header
+    const firstBatch = (parentBatches as any[])[0];
+    let konversiHeaderId: string | null = null;
+    if (firstBatch?.purchase_header_id) {
+      const parentHeader = await tx.purchaseHeader.findUnique({
+        where: { id: firstBatch.purchase_header_id },
+        select: { supplierId: true },
+      });
+      if (parentHeader) {
+        const konversiHeader = await tx.purchaseHeader.create({
+          data: {
+            invoiceNumber: `NK-${Date.now()}`,
+            purchaseDate: new Date(),
+            purchaseType: 'konversi',
+            supplierId: parentHeader.supplierId,
+            total: 0,
+            settlement: 'lunas',
+            operator: 'system',
+          },
+        });
+        konversiHeaderId = konversiHeader.id;
+      }
+    }
+
     for (const batch of parentBatches as any[]) {
       if (remainingToConvert.lte(0)) break;
 
@@ -126,7 +151,7 @@ export class PackagingService {
 
       await tx.purchaseDetail.create({
         data: {
-          purchaseHeaderId: batch.purchase_header_id,
+          purchaseHeaderId: konversiHeaderId ?? batch.purchase_header_id,
           productId: productId,
           purchasePrice: childPrice.toNumber(),
           quantity: childQty.toNumber(),

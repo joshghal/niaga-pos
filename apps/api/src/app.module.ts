@@ -19,6 +19,9 @@ import { FinanceModule } from './modules/finance/finance.module';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { CategoriesModule } from './modules/categories/categories.module';
+import { ShipmentsModule } from './modules/shipments/shipments.module';
+import { ReportsModule } from './modules/reports/reports.module';
+import { ReorderModule } from './modules/reorder/reorder.module';
 
 @Module({
   imports: [
@@ -57,6 +60,9 @@ import { CategoriesModule } from './modules/categories/categories.module';
     LoyaltyModule,
     SettingsModule,
     CategoriesModule,
+    ShipmentsModule,
+    ReportsModule,
+    ReorderModule,
   ],
   providers: [
     // ── Global guards (order matters: throttle -> auth -> roles) ─────

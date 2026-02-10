@@ -6,6 +6,7 @@ import {
   IsNumber,
   IsInt,
   IsArray,
+  IsUUID,
   ValidateNested,
   MaxLength,
   Min,
@@ -130,6 +131,10 @@ export class CreateProductDto {
   @IsNumber({}, { message: 'Diskon default harus berupa angka' })
   @Min(0, { message: 'Diskon default tidak boleh negatif' })
   defaultDiscount?: number;
+
+  @IsOptional()
+  @IsUUID('4', { message: 'ID supplier default harus berupa UUID' })
+  defaultSupplierId?: string;
 
   @IsOptional()
   @IsString({ message: 'URL gambar harus berupa teks' })

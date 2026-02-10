@@ -273,16 +273,21 @@ export class InventoryService {
       throw new BadRequestException('Detail transfer tidak boleh kosong');
     }
 
-    // B12: VB6 alignment — any customer can be a transfer destination (no branch restriction)
+    // DEV-P1-05: Transfer destination must be branch customer
     let destinationCustomerName: string | null = null;
     if (dto.destinationCustomerId) {
       const customer = await this.prisma.customer.findUnique({
         where: { id: dto.destinationCustomerId },
-        select: { id: true, name: true },
+        select: { id: true, name: true, isBranch: true },
       });
       if (!customer) {
         throw new NotFoundException(
           `Pelanggan dengan ID ${dto.destinationCustomerId} tidak ditemukan`,
+        );
+      }
+      if (!customer.isBranch) {
+        throw new BadRequestException(
+          `Pelanggan "${customer.name}" bukan cabang. Hanya pelanggan cabang yang bisa menerima transfer.`,
         );
       }
       destinationCustomerName = customer.name;
@@ -429,6 +434,13 @@ export class InventoryService {
         const purchasePrice = qty.gt(0)
           ? weightedCost.div(qty).toDecimalPlaces(2)
           : new Decimal(0);
+
+        // DEV-P1-06: Validate sell price >= purchase price
+        if (new Decimal(itemSellPrice).lt(purchasePrice) && purchasePrice.gt(0)) {
+          throw new BadRequestException(
+            `Harga jual ${product.code} (${itemSellPrice}) lebih rendah dari harga beli (${purchasePrice}). Transfer tidak diizinkan.`,
+          );
+        }
 
         // DEV-INV-08: Store sellPrice + sourcePurchaseInvoice on transfer detail
         await tx.transferDetail.create({
@@ -754,6 +766,22 @@ export class InventoryService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  // ====================================================================
+  // Transfer Types — simple lookup CRUD
+  // ====================================================================
+
+  async findTransferTypes() {
+    return this.prisma.transferType.findMany({
+      orderBy: { code: 'asc' },
+    });
+  }
+
+  async createTransferType(dto: { code: string; description: string }) {
+    return this.prisma.transferType.create({
+      data: { code: dto.code, description: dto.description },
+    });
   }
 
   // ====================================================================

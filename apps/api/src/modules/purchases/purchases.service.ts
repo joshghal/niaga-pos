@@ -281,6 +281,7 @@ export class PurchasesService {
     const purchaseDate = new Date(dto.purchaseDate);
     const purchaseTime = new Date();
     const downPayment = new Decimal(dto.downPayment ?? 0);
+    const warnings: string[] = [];
 
     // DEV-PUR-10: Auto-generate invoice number if not provided
     let invoiceNumber = dto.invoiceNumber;
@@ -500,6 +501,25 @@ export class PurchasesService {
         }
       }
 
+      // DEV-P1-01: Warn if any sell price level is below net cost
+      if (newCostPrice.gt(0)) {
+        const allPrices = await tx.productPrice.findMany({
+          where: { productId: detail.productId },
+          select: { priceLevel: true, sellPrice: true },
+        });
+        const prodInfo = await tx.product.findUnique({
+          where: { id: detail.productId },
+          select: { code: true },
+        });
+        for (const pp of allPrices) {
+          if (new Decimal(pp.sellPrice).gt(0) && new Decimal(pp.sellPrice).lt(newCostPrice)) {
+            warnings.push(
+              `Harga jual level ${pp.priceLevel} barang "${prodInfo?.code}" (${pp.sellPrice}) lebih rendah dari harga pokok (${newCostPrice.toDecimalPlaces(2)})`,
+            );
+          }
+        }
+      }
+
       // B6: Packaging margin cascade — walk UP parentProductCode chain
       // VB6: each parent level gets costPrice = child / packQty, margin = child margin × 1.5
       let cascadeProductId = detail.productId;
@@ -636,7 +656,7 @@ export class PurchasesService {
     );
 
     // Return the created purchase with details
-    return tx.purchaseHeader.findUnique({
+    const result = await tx.purchaseHeader.findUnique({
       where: { id: header.id },
       include: {
         supplier: {
@@ -651,6 +671,13 @@ export class PurchasesService {
         },
       },
     });
+
+    // DEV-P1-01: Attach warnings to response (not a hard block)
+    if (warnings.length > 0) {
+      (result as any).warnings = warnings;
+    }
+
+    return result;
   }
 
   // ====================================================================

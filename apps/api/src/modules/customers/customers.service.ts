@@ -154,6 +154,7 @@ export class CustomersService {
       creditTermDays: dto.creditTermDays,
       excludePoints: dto.excludePoints,
       branch: dto.branch,
+      isBranch: dto.isBranch,
       defaultDiscount: dto.defaultDiscount,
       joinDate: dto.joinDate ? new Date(dto.joinDate) : undefined,
       isActive: dto.isActive,

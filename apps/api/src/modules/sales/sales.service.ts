@@ -73,10 +73,18 @@ export class SalesService {
       ? new Decimal(customer.defaultDiscount ?? 0)
       : new Decimal(0);
 
-    // Validate salesman if provided — VB6: MdlPenjualan.bas line 106
-    // SaleHeader.commission stores salesman's rate (TTKomisi), not sum of products
+    // DEV-P2-05: Default salesman "0000" when not provided
+    // VB6: MdlPenjualan.bas line 106
     let salesmanCommissionRate = new Decimal(0);
-    if (dto.salesmanId) {
+    if (!dto.salesmanId) {
+      const defaultSalesman = await this.prisma.salesman.findUnique({
+        where: { code: '0000' },
+      });
+      if (defaultSalesman) {
+        dto.salesmanId = defaultSalesman.id;
+        salesmanCommissionRate = new Decimal(defaultSalesman.commissionRate);
+      }
+    } else {
       const salesman = await this.prisma.salesman.findUnique({
         where: { id: dto.salesmanId },
       });
@@ -100,6 +108,7 @@ export class SalesService {
         commission: true,
         isService: true,
         purchasePrice: true,
+        defaultDiscount: true,
       },
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
@@ -232,16 +241,19 @@ export class SalesService {
 
         for (const item of dto.items) {
           const qty = new Decimal(item.quantity);
+          const product = productMap.get(item.productId);
           // B1: Use resolved price if available, fallback to DTO sellPrice
           const resolvedPrice = priceOverrides.get(item.productId);
           const sellPrice = resolvedPrice ? resolvedPrice.price : new Decimal(item.sellPrice ?? 0);
-          // DEV-CUST-03: Use customer defaultDiscount when item has no explicit discount
+          // DEV-P1-04: 3-tier discount precedence: item > product > customer
           const itemDiscount = new Decimal(item.discountPct ?? 0);
+          const productDiscount = product?.defaultDiscount ? new Decimal(product.defaultDiscount) : new Decimal(0);
           const discountPct = itemDiscount.gt(0)
             ? itemDiscount
-            : customerDefaultDiscount;
+            : productDiscount.gt(0)
+              ? productDiscount
+              : customerDefaultDiscount;
           const taxPct = new Decimal(item.taxPct ?? 0);
-          const product = productMap.get(item.productId);
 
           // DEV-SALE-01: Service items (Jasa) skip FIFO — VB6: MdlPenjualan.bas:128-138
           if (product?.isService) {
@@ -508,6 +520,47 @@ export class SalesService {
           }
         }
 
+        // DEV-P0-01: AR consolidation — roll unpaid invoices into this sale
+        if (dto.consolidateAr === true && dto.customerId) {
+          const unpaidInvoices = await tx.saleHeader.findMany({
+            where: {
+              customerId: dto.customerId,
+              settlement: 'belum_lunas',
+              id: { not: header.id },
+            },
+            select: { id: true, total: true, totalPaid: true, invoiceNumber: true },
+          });
+
+          for (const inv of unpaidInvoices) {
+            const remaining = new Decimal(inv.total).minus(new Decimal(inv.totalPaid));
+            if (remaining.lte(0)) continue;
+
+            // Create ReceivablePayment to mark old invoice as paid
+            await tx.receivablePayment.create({
+              data: {
+                receiptNumber: invoiceNumber,
+                saleHeaderId: inv.id,
+                paymentDate: saleDate,
+                amount: remaining.toDecimalPlaces(2).toNumber(),
+                paymentMethod: 'consolidation',
+                operator,
+              },
+            });
+
+            // Mark old invoice as lunas
+            await tx.saleHeader.update({
+              where: { id: inv.id },
+              data: {
+                settlement: 'lunas',
+                totalPaid: new Decimal(inv.total).toDecimalPlaces(2).toNumber(),
+              },
+            });
+          }
+
+          // Recalculate customer AR
+          await recalculateCustomerAr(tx, dto.customerId);
+        }
+
         this.logger.log(
           `Penjualan ${invoiceNumber} berhasil dibuat oleh ${operator} — total: ${total.toDecimalPlaces(2)}`,
         );
@@ -707,14 +760,22 @@ export class SalesService {
         'Faktur sudah memiliki retur, tidak bisa dibatalkan',
       );
     }
-    if (sale.receivablePayments.length > 0) {
-      throw new BadRequestException(
-        'Faktur sudah memiliki pembayaran piutang, tidak bisa dibatalkan',
-      );
-    }
-
     return this.prisma.$transaction(
       async (tx) => {
+        // DEV-P0-05: Force-delete AR payments + their kas entries before FIFO reversal
+        // VB6: FrmPenjualan.frm:6022-6049 — cancellation removes ALL payments
+        if (sale.receivablePayments.length > 0) {
+          const paymentIds = sale.receivablePayments.map((p) => p.id);
+          // 1. Delete kas entries linked to AR payments
+          await tx.cashTransaction.deleteMany({
+            where: { referenceType: 'receivable_payment', referenceId: { in: paymentIds } },
+          });
+          // 2. Delete the AR payments themselves
+          await tx.receivablePayment.deleteMany({
+            where: { saleHeaderId: sale.id },
+          });
+        }
+
         // Reverse FIFO for each detail
         for (const detail of sale.details) {
           if (detail.purchaseDetailId) {
@@ -739,6 +800,15 @@ export class SalesService {
           await recalculateCustomerAr(tx, sale.customerId);
         }
 
+        // Snapshot cancelled items for audit trail (VB6: Pembatalan_Faktur stores per-item)
+        const cancelledItems = sale.details.map((d) => ({
+          productId: d.productId,
+          quantity: Number(d.quantity),
+          costPrice: Number(d.costPrice),
+          sellPrice: Number(d.sellPrice),
+          discountPct: Number(d.discountPct),
+        }));
+
         // Create cancellation record (keeps sale header for audit trail)
         const cancellationNo = `BTL-${sale.invoiceNumber}`;
         await tx.invoiceCancellation.create({
@@ -747,6 +817,7 @@ export class SalesService {
             saleHeaderId: sale.id,
             reason,
             operator,
+            cancelledItems,
           },
         });
 

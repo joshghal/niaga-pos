@@ -8,3 +8,5 @@ onlyBuiltDependencies:
   - prisma
   - "@prisma/engines"
   - "@nestjs/core"
+  - msw
+  - unrs-resolver

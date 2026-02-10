@@ -547,9 +547,13 @@ export class FinanceService {
         }
       }
 
+      // DEV-P0-04: Auto-generate KS- reference number
+      const referenceNo = await this.generateCommissionNumber(tx, new Date(dto.paymentDate));
+
       // 1. Create CommissionPayment record
       const payment = await tx.commissionPayment.create({
         data: {
+          referenceNo,
           paymentDate: new Date(dto.paymentDate),
           salesmanId: dto.salesmanId,
           saleHeaderId: dto.saleHeaderId ?? null,
@@ -656,6 +660,24 @@ export class FinanceService {
 
     let seq = 1;
     if (last) {
+      const lastSeq = parseInt(last.referenceNo.slice(-4) || '0', 10);
+      seq = lastSeq + 1;
+    }
+    return `${prefix}${seq.toString().padStart(4, '0')}`;
+  }
+
+  private async generateCommissionNumber(db: any, date: Date): Promise<string> {
+    const dateStr = date.toISOString().slice(2, 10).replace(/-/g, '');
+    const prefix = `KS-${dateStr}`;
+
+    const last = await db.commissionPayment.findFirst({
+      where: { referenceNo: { startsWith: prefix } },
+      orderBy: { referenceNo: 'desc' },
+      select: { referenceNo: true },
+    });
+
+    let seq = 1;
+    if (last && last.referenceNo) {
       const lastSeq = parseInt(last.referenceNo.slice(-4) || '0', 10);
       seq = lastSeq + 1;
     }

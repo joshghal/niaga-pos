@@ -684,6 +684,205 @@ export async function seed() {
           description: 'VB6 bStokAlert — Tampilkan peringatan stok habis',
         },
       }),
+      // Phase 4.12: Missing business-critical settings from MdlPublic.bas + Config.txt
+      tx.setting.upsert({
+        where: { key: 'allow_date_change' },
+        update: {},
+        create: {
+          key: 'allow_date_change',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bUbahTglJual — Kasir boleh ubah tanggal jual',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'require_customer' },
+        update: {},
+        create: {
+          key: 'require_customer',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bCustKosong — Pelanggan wajib dipilih saat jual',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_4tier_discount' },
+        update: {},
+        create: {
+          key: 'enable_4tier_discount',
+          value: 'true',
+          category: 'purchases',
+          valueType: 'boolean',
+          description: 'VB6 bDisc — Tampilkan diskon 4 tingkat di pembelian',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_credit_limit' },
+        update: {},
+        create: {
+          key: 'enable_credit_limit',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bLimitPiutang — Aktifkan batas piutang pelanggan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_conversion' },
+        update: {},
+        create: {
+          key: 'enable_conversion',
+          value: 'true',
+          category: 'inventory',
+          valueType: 'boolean',
+          description: 'VB6 bKonversi — Izinkan konversi kemasan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'show_cost_in_reports' },
+        update: {},
+        create: {
+          key: 'show_cost_in_reports',
+          value: 'true',
+          category: 'reports',
+          valueType: 'boolean',
+          description: 'VB6 bShowModal — Tampilkan harga pokok/laba ke admin',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_commission' },
+        update: {},
+        create: {
+          key: 'enable_commission',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bKomisi — Aktifkan komisi salesman',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_giro' },
+        update: {},
+        create: {
+          key: 'enable_giro',
+          value: 'true',
+          category: 'payments',
+          valueType: 'boolean',
+          description: 'VB6 bGiro — Aktifkan pembayaran giro/cek',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'auto_backup_enabled' },
+        update: {},
+        create: {
+          key: 'auto_backup_enabled',
+          value: 'false',
+          category: 'general',
+          valueType: 'boolean',
+          description: 'VB6 AutoBackup — Backup otomatis saat tutup',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'backup_path' },
+        update: {},
+        create: {
+          key: 'backup_path',
+          value: '',
+          category: 'general',
+          valueType: 'string',
+          description: 'VB6 Path — Direktori backup database',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'printer_port' },
+        update: {},
+        create: {
+          key: 'printer_port',
+          value: 'USB001',
+          category: 'printer',
+          valueType: 'string',
+          description: 'Config.txt baris 2 — Port printer',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'display_type' },
+        update: {},
+        create: {
+          key: 'display_type',
+          value: 'none',
+          category: 'printer',
+          valueType: 'string',
+          description: 'Config.txt baris 4 — Tipe display pelanggan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'invoice_type' },
+        update: {},
+        create: {
+          key: 'invoice_type',
+          value: 'thermal',
+          category: 'printer',
+          valueType: 'string',
+          description: 'Config.txt baris 5-6 — Format faktur (thermal/dot_matrix/a4)',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'thermal_width' },
+        update: {},
+        create: {
+          key: 'thermal_width',
+          value: '80',
+          category: 'printer',
+          valueType: 'number',
+          description: 'Thermal.txt — Lebar kertas thermal (58 atau 80 mm)',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'currency_symbol' },
+        update: {},
+        create: {
+          key: 'currency_symbol',
+          value: 'Rp',
+          category: 'general',
+          valueType: 'string',
+          description: 'VB6 Mata_Uang — Simbol mata uang',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_promo' },
+        update: {},
+        create: {
+          key: 'enable_promo',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bPromo — Aktifkan harga promo',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_deposit' },
+        update: {},
+        create: {
+          key: 'enable_deposit',
+          value: 'true',
+          category: 'payments',
+          valueType: 'boolean',
+          description: 'VB6 bDeposit — Aktifkan fitur deposit pelanggan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'default_payment_type' },
+        update: {},
+        create: {
+          key: 'default_payment_type',
+          value: 'tunai',
+          category: 'sales',
+          valueType: 'string',
+          description: 'Default metode pembayaran saat buat penjualan baru',
+        },
+      }),
     ]);
 
     console.log(`  -> ${settings.length} settings created`);
@@ -788,7 +987,7 @@ export async function seed() {
     console.log(`  Customers:        3 (1 walk-in, 2 toko)`);
     console.log(`  Suppliers:        2`);
     console.log(`  Salesman:         2 (1 active, 1 inactive)`);
-    console.log(`  Settings:         28`);
+    console.log(`  Settings:         46`);
     console.log(`  Purchases:        2 headers, 2 details (FIFO)`);
     console.log(`  Sales:            1 header`);
     console.log('========================================\n');

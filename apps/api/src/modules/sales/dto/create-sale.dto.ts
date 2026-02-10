@@ -102,7 +102,12 @@ export class CreateSaleDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   notes?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  consolidateAr?: boolean;
 
   @IsArray({ message: 'Detail penjualan harus berupa array' })
   @ValidateNested({ each: true })
