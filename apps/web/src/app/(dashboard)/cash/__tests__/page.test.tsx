@@ -60,6 +60,21 @@ describe('CashPage', () => {
     expect(screen.getAllByText(/Rp 4\.500\.000/).length).toBeGreaterThanOrEqual(1);
   });
 
+  it('F2 opens the add dialog', async () => {
+    render(<CashPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Kas / Cash Book')).toBeInTheDocument();
+    });
+
+    // Press F2
+    fireEvent.keyDown(document, { key: 'F2' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Tambah Transaksi Kas')).toBeInTheDocument();
+    });
+  });
+
   it('opens add dialog and creates cash transaction', async () => {
     const { financeService } = require('@/services/finance.service');
     render(<CashPage />);

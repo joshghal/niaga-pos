@@ -271,6 +271,68 @@ describe('POS Page', () => {
     expect(screen.getByText(/Pelanggan:.*Toko Makmur/)).toBeInTheDocument();
   });
 
+  // Phase 7 hotkey tests
+  it('F5 removes last item from cart', async () => {
+    renderWithProviders(<PosPage />);
+
+    // Add two items
+    usePosStore.getState().addItem({
+      productId: 'p1', code: 'BRG001', name: 'Item 1',
+      unit: 'PCS', sellPrice: 10000, costPrice: 8000, stockActual: 50,
+    });
+    usePosStore.getState().addItem({
+      productId: 'p2', code: 'BRG002', name: 'Item 2',
+      unit: 'PCS', sellPrice: 5000, costPrice: 3000, stockActual: 30,
+    });
+
+    expect(usePosStore.getState().items.length).toBe(2);
+
+    // Press F5
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+
+    expect(usePosStore.getState().items.length).toBe(1);
+    expect(usePosStore.getState().items[0].code).toBe('BRG001');
+  });
+
+  it('F6 clears the entire cart', async () => {
+    renderWithProviders(<PosPage />);
+
+    // Add item
+    usePosStore.getState().addItem({
+      productId: 'p1', code: 'BRG001', name: 'Item 1',
+      unit: 'PCS', sellPrice: 10000, costPrice: 8000, stockActual: 50,
+    });
+
+    expect(usePosStore.getState().items.length).toBe(1);
+
+    // Press F6
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', bubbles: true }));
+    });
+
+    expect(usePosStore.getState().items.length).toBe(0);
+  });
+
+  it('F7 clicks the Simpan button', async () => {
+    renderWithProviders(<PosPage />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /simpan/i })).toBeInTheDocument();
+    });
+
+    // Press F7 with empty cart -> should trigger save logic (error: empty cart)
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F7', bubbles: true }));
+    });
+
+    // With empty cart, the save button click should show error
+    await waitFor(() => {
+      expect(screen.getByText(/keranjang kosong/i)).toBeInTheDocument();
+    });
+  });
+
   // DEV-RECEIPT-03: Receipt shows salesman name
   it('receipt shows salesman name', async () => {
     // Use MSW to mock sales API

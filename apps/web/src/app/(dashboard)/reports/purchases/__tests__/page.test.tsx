@@ -74,6 +74,16 @@ describe('PurchasesReportPage', () => {
     });
   });
 
+  it('F7 triggers window.print()', () => {
+    const printSpy = jest.spyOn(window, 'print').mockImplementation(() => {});
+    render(<PurchasesReportPage />);
+
+    fireEvent.keyDown(document, { key: 'F7' });
+
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    printSpy.mockRestore();
+  });
+
   it('fetches detailed report', async () => {
     (reportsService.purchasesDetailed as jest.Mock).mockResolvedValue([]);
 

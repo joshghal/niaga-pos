@@ -13,7 +13,7 @@ export function PosHeader() {
         <PosKoreksiButton />
       </div>
       <div className="flex items-center gap-3">
-        <div className="w-[200px]">
+        <div className="w-[200px]" data-pos-customer>
           <CustomerCombo />
         </div>
         <div className="w-[200px]">

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import SaleReturnsPage from '../page';
@@ -133,5 +133,36 @@ describe('SaleReturnsPage', () => {
     });
 
     expect(toast.success).toHaveBeenCalledWith('Retur berhasil disimpan');
+  });
+
+  it('F6 clears selection and search', async () => {
+    const { salesService } = require('@/services/sales.service');
+    const mockSale = {
+      id: 'sale-1',
+      invoiceNumber: 'INV-001',
+      saleDate: '2026-02-10',
+      total: '100000',
+      customer: { code: 'C001', name: 'Customer A' },
+      items: [{ productId: 'prod-1', quantity: 10, sellPrice: '10000', product: { code: 'P001', name: 'Product A' } }],
+    };
+    salesService.getSale.mockResolvedValue(mockSale);
+
+    render(<SaleReturnsPage />);
+
+    // Search and select
+    const searchInput = screen.getByPlaceholderText('Masukkan ID Faktur');
+    await userEvent.type(searchInput, 'sale-1');
+    await userEvent.click(screen.getByRole('button', { name: /cari/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('INV-001')).toBeInTheDocument();
+    });
+
+    // Press F6 to clear
+    fireEvent.keyDown(document, { key: 'F6' });
+
+    await waitFor(() => {
+      expect(screen.queryByText('INV-001')).not.toBeInTheDocument();
+    });
   });
 });

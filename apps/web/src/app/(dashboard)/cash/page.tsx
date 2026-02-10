@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { financeService } from '@/services/finance.service';
 
 interface CashTransaction {
@@ -49,6 +50,12 @@ export default function CashPage() {
     direction: 'masuk' as 'masuk' | 'keluar',
     amount: '',
     description: '',
+  });
+
+  useHotkeys({
+    f2: () => setDialogOpen(true),
+    f7: () => toast.info('Cetak belum tersedia'),
+    escape: () => setDialogOpen(false),
   });
 
   const columns: ColumnDef<CashTransaction>[] = [

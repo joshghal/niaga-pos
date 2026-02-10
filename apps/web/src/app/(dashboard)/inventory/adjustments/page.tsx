@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { inventoryService } from '@/services/inventory.service';
 import { productsService } from '@/services/products.service';
 
@@ -35,6 +36,11 @@ export default function AdjustmentsPage() {
     productId: '',
     quantity: '',
     reason: '',
+  });
+
+  useHotkeys({
+    f2: () => handleAdd(),
+    escape: () => setDialogOpen(false),
   });
 
   const columns: ColumnDef<Adjustment>[] = [

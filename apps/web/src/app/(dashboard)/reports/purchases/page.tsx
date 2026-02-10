@@ -1,16 +1,24 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { ReportPage } from '@/components/shared/report-page';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { reportsService, type PurchaseReportRow, type PurchaseDetailRow } from '@/services/reports.service';
 
 type GroupByOption = 'supplier' | 'product' | 'detailed';
 
 export default function PurchasesReportPage() {
+  const router = useRouter();
   const [groupBy, setGroupBy] = useState<GroupByOption>('supplier');
+
+  useHotkeys({
+    f7: () => window.print(),
+    escape: () => router.back(),
+  });
 
   // Summary columns (supplier/product)
   const summaryColumns: ColumnDef<PurchaseReportRow>[] = useMemo(() => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { PosHeader } from '@/components/pos/pos-header';
 import { PosGrid } from '@/components/pos/pos-grid';
 import { PosFooter } from '@/components/pos/pos-footer';
@@ -17,16 +17,43 @@ export default function PosPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [customerData, setCustomerData] = useState<CustomerDetail | null>(null);
   const addItem = usePosStore((s) => s.addItem);
+  const removeItem = usePosStore((s) => s.removeItem);
   const updateItemDiscount = usePosStore((s) => s.updateItemDiscount);
   const items = usePosStore((s) => s.items);
+  const clear = usePosStore((s) => s.clear);
   const customerId = usePosStore((s) => s.customerId);
   const setCustomerId = usePosStore((s) => s.setCustomerId);
   const notes = usePosStore((s) => s.notes);
   const setNotes = usePosStore((s) => s.setNotes);
   const accessToken = useAuthStore((s) => s.accessToken);
 
+  const handleDeleteLast = useCallback(() => {
+    const currentItems = usePosStore.getState().items;
+    if (currentItems.length > 0) {
+      removeItem(currentItems.length - 1);
+    }
+  }, [removeItem]);
+
   useHotkeys({
     f1: () => setSearchOpen(true),
+    f5: handleDeleteLast,
+    f6: () => clear(),
+    f7: () => {
+      const btn = document.querySelector<HTMLButtonElement>('button[aria-label="Simpan"]');
+      btn?.click();
+    },
+    f8: () => {
+      const trigger = document.querySelector<HTMLButtonElement>('[data-pos-customer] button');
+      trigger?.focus();
+      trigger?.click();
+    },
+    escape: () => {
+      if (searchOpen) {
+        setSearchOpen(false);
+      } else if (usePosStore.getState().items.length > 0) {
+        clear();
+      }
+    },
   });
 
   // Auto-select UMUM on mount if no customer selected
@@ -91,7 +118,7 @@ export default function PosPage() {
         />
       </div>
       <PosFooter />
-      <div className="flex justify-end px-4 pb-2">
+      <div className="flex justify-end gap-2 px-4 pb-2">
         <PosSaveButton
           isUmum={isUmum}
           creditLimit={customerData ? Number(customerData.creditLimit) : undefined}

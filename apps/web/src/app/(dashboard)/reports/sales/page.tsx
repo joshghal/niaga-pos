@@ -1,18 +1,26 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { ReportPage } from '@/components/shared/report-page';
 import { reportsService, type SalesReportRow, type SalesDetailRow, type DailySummaryRow } from '@/services/reports.service';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 
 type GroupByOption = 'customer' | 'product' | 'operator' | 'salesman' | 'category' | 'daily' | 'detailed';
 
 export default function SalesReportPage() {
+  const router = useRouter();
   const [groupBy, setGroupBy] = useState<GroupByOption>('customer');
   const user = useAuthStore((s) => s.user);
+
+  useHotkeys({
+    f7: () => window.print(),
+    escape: () => router.back(),
+  });
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
 
   // Define columns for each report type

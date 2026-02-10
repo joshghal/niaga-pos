@@ -1,15 +1,23 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportPage } from '@/components/shared/report-page';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { reportsService, type StockValuationRow, type AdjustmentReportRow } from '@/services/reports.service';
 
 type TabType = 'valuation' | 'adjustments';
 
 export default function StockReportPage() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>('valuation');
+
+  useHotkeys({
+    f7: () => window.print(),
+    escape: () => router.back(),
+  });
 
   const valuationColumns: ColumnDef<StockValuationRow>[] = [
     {

@@ -191,7 +191,7 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
     <>
       <div className="space-y-1">
         <Button onClick={handleSave} disabled={saving} className="min-w-[120px]" aria-label="Simpan">
-          {saving ? 'Menyimpan...' : 'Simpan'}
+          {saving ? 'Menyimpan...' : <><kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F7</kbd>Simpan</>}
         </Button>
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>

@@ -2,9 +2,11 @@
 
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
+import { useRouter } from 'next/navigation';
 import { PurchaseType } from '@kompres/shared';
 import { usePurchaseStore } from '@/hooks/use-purchase-store';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { purchasesService } from '@/services/purchases.service';
 import { suppliersService } from '@/services/suppliers.service';
 import { PurchaseGrid } from '@/components/purchases/purchase-grid';
@@ -19,7 +21,9 @@ function formatNumber(n: number): string {
 }
 
 export default function NewPurchasePage() {
+  const router = useRouter();
   const items = usePurchaseStore((s) => s.items);
+  const removeItem = usePurchaseStore((s) => s.removeItem);
   const supplierId = usePurchaseStore((s) => s.supplierId);
   const setSupplierId = usePurchaseStore((s) => s.setSupplierId);
   const purchaseType = usePurchaseStore((s) => s.purchaseType);
@@ -41,6 +45,27 @@ export default function NewPurchasePage() {
   const accessToken = useAuthStore((s) => s.accessToken);
 
   const [saving, setSaving] = useState(false);
+
+  useHotkeys({
+    f1: () => {
+      const input = document.querySelector<HTMLInputElement>('input[placeholder="Kode Barang"]');
+      input?.focus();
+    },
+    f4: () => handleSave(),
+    f5: () => {
+      const currentItems = usePurchaseStore.getState().items;
+      if (currentItems.length > 0) {
+        removeItem(currentItems.length - 1);
+      }
+    },
+    f6: () => clear(),
+    f8: () => {
+      const trigger = document.querySelector<HTMLButtonElement>('[data-purchase-supplier] button');
+      trigger?.focus();
+      trigger?.click();
+    },
+    escape: () => router.back(),
+  });
 
   const fetchSuppliers = useCallback(async (search: string) => {
     try {
@@ -103,7 +128,7 @@ export default function NewPurchasePage() {
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-xl font-bold">Pembelian Baru</h1>
         <div className="flex items-center gap-3">
-          <div className="w-[250px]">
+          <div className="w-[250px]" data-purchase-supplier>
             <ComboboxSearch
               placeholder="Pilih Supplier"
               fetchFn={fetchSuppliers}
@@ -196,10 +221,10 @@ export default function NewPurchasePage() {
             className="min-w-[120px]"
             aria-label="Simpan"
           >
-            {saving ? 'Menyimpan...' : 'Simpan'}
+            {saving ? 'Menyimpan...' : <><kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F4</kbd>Simpan</>}
           </Button>
           <Button variant="outline" onClick={clear} aria-label="Batal">
-            Batal
+            <kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F6</kbd>Batal
           </Button>
         </div>
       </div>

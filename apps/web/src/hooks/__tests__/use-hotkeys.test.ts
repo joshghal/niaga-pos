@@ -72,4 +72,19 @@ describe('useHotkeys', () => {
     expect(handler).toHaveBeenCalledTimes(1);
     document.body.removeChild(input);
   });
+
+  it('fires Escape handler even when input is focused', () => {
+    const handler = jest.fn();
+    renderHook(() => useHotkeys({ escape: handler }));
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+    input.dispatchEvent(event);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    document.body.removeChild(input);
+  });
 });

@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { reorderService } from '@/services/reorder.service';
 import { suppliersService } from '@/services/suppliers.service';
 
@@ -62,6 +63,15 @@ export default function OrdersPage() {
     return firstDay.toISOString().slice(0, 10);
   });
   const [historyEndDate, setHistoryEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  useHotkeys({
+    f4: () => handleSaveOrder(),
+    f7: () => toast.info('Cetak belum tersedia'),
+    escape: () => {
+      setSuggestions([]);
+      setSupplierId('');
+    },
+  });
 
   const suggestionColumns: ColumnDef<ReorderSuggestion>[] = [
     {

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { paymentsService, type OutstandingInvoice } from '@/services/payments.service';
 import { customersService } from '@/services/customers.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
@@ -28,6 +29,11 @@ export default function ReceivablesPage() {
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [paymentNotes, setPaymentNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useHotkeys({
+    f7: () => toast.info('Cetak belum tersedia'),
+    escape: () => selectedInvoice ? closePaymentDialog() : undefined,
+  });
 
   useEffect(() => {
     if (!accessToken) return;

@@ -70,4 +70,18 @@ describe('AdjustmentsPage', () => {
       expect(screen.getByLabelText(/Quantity/)).toBeInTheDocument();
     });
   });
+
+  it('F2 opens add dialog', async () => {
+    render(<AdjustmentsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Penyesuaian Stok / Stock Adjustments')).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(document, { key: 'F2' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Tambah Penyesuaian Stok')).toBeInTheDocument();
+    });
+  });
 });

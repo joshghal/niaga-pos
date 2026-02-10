@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { paymentsService, type Giro } from '@/services/payments.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,11 @@ export default function GiroPage() {
   const [bounceReason, setBounceReason] = useState('');
   const [bounceDialogOpen, setBounceDialogOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
+
+  useHotkeys({
+    f7: () => toast.info('Cetak belum tersedia'),
+    escape: () => bounceDialogOpen ? closeBounceDialog() : undefined,
+  });
 
   useEffect(() => {
     if (!accessToken) return;

@@ -1,19 +1,27 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportPage } from '@/components/shared/report-page';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { reportsService, type ReturnReportRow } from '@/services/reports.service';
 
 type TabType = 'sales' | 'purchases';
 type GroupByOption = 'customer' | 'product' | 'operator' | 'supplier';
 
 export default function ReturnsReportPage() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>('sales');
   const [salesGroupBy, setSalesGroupBy] = useState<GroupByOption>('customer');
+
+  useHotkeys({
+    f7: () => window.print(),
+    escape: () => router.back(),
+  });
   const [purchaseGroupBy, setPurchaseGroupBy] = useState<GroupByOption>('supplier');
 
   const columns: ColumnDef<ReturnReportRow>[] = useMemo(() => {

@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { financeService } from '@/services/finance.service';
 import { customersService } from '@/services/customers.service';
 
@@ -36,6 +37,12 @@ export default function CustomerDepositsPage() {
     creditAmount: '',
     debitAmount: '',
     notes: '',
+  });
+
+  useHotkeys({
+    f2: () => { if (selectedCustomerId) handleAdd(); },
+    f7: () => toast.info('Cetak belum tersedia'),
+    escape: () => setDialogOpen(false),
   });
 
   const columns: ColumnDef<CustomerDeposit>[] = [

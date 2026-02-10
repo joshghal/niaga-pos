@@ -25,8 +25,8 @@ export function useHotkeys(hotkeys: HotkeyMap) {
     const tag = target.tagName;
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 
-    // Allow function keys even in inputs; block other hotkeys in inputs
-    if (isInput && !isFunctionKey(e.key)) {
+    // Allow function keys and Escape even in inputs; block other hotkeys in inputs
+    if (isInput && !isFunctionKey(e.key) && e.key !== 'Escape') {
       return;
     }
 

@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { inventoryService } from '@/services/inventory.service';
 import { productsService } from '@/services/products.service';
 import { customersService } from '@/services/customers.service';
@@ -59,6 +60,11 @@ export default function TransfersPage() {
     productId: '',
     quantity: '',
     sellPrice: '',
+  });
+
+  useHotkeys({
+    f2: () => handleAdd(),
+    escape: () => setDialogOpen(false),
   });
 
   const columns: ColumnDef<Transfer>[] = [

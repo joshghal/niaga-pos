@@ -97,6 +97,16 @@ describe('SalesReportPage', () => {
     });
   });
 
+  it('F7 triggers window.print()', () => {
+    const printSpy = jest.spyOn(window, 'print').mockImplementation(() => {});
+    render(<SalesReportPage />);
+
+    fireEvent.keyDown(document, { key: 'F7' });
+
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    printSpy.mockRestore();
+  });
+
   it('fetches daily summary when Ringkasan Harian selected', async () => {
     (reportsService.salesDailySummary as jest.Mock).mockResolvedValue([]);
 

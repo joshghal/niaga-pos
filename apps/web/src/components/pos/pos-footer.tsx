@@ -111,7 +111,7 @@ export function PosFooter() {
       {/* Actions */}
       <div className="flex flex-col gap-2 justify-end">
         <Button variant="outline" onClick={clear} aria-label="Batal">
-          Batal
+          <kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F6</kbd>Batal
         </Button>
       </div>
     </div>

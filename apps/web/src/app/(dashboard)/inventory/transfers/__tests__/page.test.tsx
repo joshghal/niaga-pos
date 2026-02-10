@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import TransfersPage from '../page';
 
 jest.mock('@/services/inventory.service', () => ({
@@ -65,6 +65,20 @@ describe('TransfersPage', () => {
       expect(screen.getByText('Konsinyasi')).toBeInTheDocument();
       expect(screen.getByText('Barang A')).toBeInTheDocument();
       expect(screen.getByText('Cabang Jakarta')).toBeInTheDocument();
+    });
+  });
+
+  it('F2 opens add dialog', async () => {
+    render(<TransfersPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Transfer Stok / Stock Transfers')).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(document, { key: 'F2' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Tambah Transfer Stok')).toBeInTheDocument();
     });
   });
 });

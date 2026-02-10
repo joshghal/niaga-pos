@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
 import { purchasesService } from '@/services/purchases.service';
 import { returnsService, type PurchaseReturn } from '@/services/returns.service';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,20 @@ export default function PurchaseReturnsPage() {
   const [dateRange, setDateRange] = useState({
     from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
     to: new Date().toISOString().slice(0, 10),
+  });
+
+  useHotkeys({
+    f4: () => handleSave(),
+    f6: () => {
+      setSelectedPurchase(null);
+      setReturnItems([]);
+      setInvoiceSearch('');
+    },
+    escape: () => {
+      setSelectedPurchase(null);
+      setReturnItems([]);
+      setInvoiceSearch('');
+    },
   });
 
   useEffect(() => {
