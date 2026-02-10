@@ -113,7 +113,7 @@ describe('08-finance-loyalty.e2e-spec', () => {
         .expect(201);
 
       expect(res.body.data).toHaveProperty('referenceNo');
-      expect(res.body.data.referenceNo).toMatch(/^ST-/);
+      expect(res.body.data.referenceNo).toMatch(/^NS-/);
       expect(Number(res.body.data.amount)).toBe(1000000);
     });
 

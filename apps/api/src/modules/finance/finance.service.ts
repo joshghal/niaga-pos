@@ -650,7 +650,7 @@ export class FinanceService {
 
   private async generateDepositNumber(date: Date): Promise<string> {
     const dateStr = date.toISOString().slice(2, 10).replace(/-/g, '');
-    const prefix = `ST-${dateStr}`;
+    const prefix = `NS-${dateStr}`;
 
     const last = await this.prisma.cashierDeposit.findFirst({
       where: { referenceNo: { startsWith: prefix } },
