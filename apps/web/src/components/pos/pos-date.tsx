@@ -38,7 +38,7 @@ export function PosDateSelector() {
           variant="outline"
           size="sm"
           aria-label="Pilih tanggal"
-          onClick={() => document.getElementById('pos-date-input')?.showPicker?.()}
+          onClick={() => (document.getElementById('pos-date-input') as any)?.showPicker?.()}
         >
           Ubah
         </Button>

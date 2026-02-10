@@ -32,14 +32,13 @@ describe('Sidebar', () => {
     expect(screen.getByText('POS GROSIR 6.0')).toBeInTheDocument();
   });
 
-  it('renders all nav items for super_admin role', () => {
+  it('renders top-level nav items for super_admin', () => {
     setupAuth(UserRole.SUPER_ADMIN);
     renderWithProviders(<Sidebar />);
     expect(screen.getByText('Penjualan')).toBeInTheDocument();
     expect(screen.getByText('Pembelian')).toBeInTheDocument();
-    expect(screen.getByText('Pelanggan')).toBeInTheDocument();
-    expect(screen.getByText('Supplier')).toBeInTheDocument();
-    expect(screen.getByText('Barang')).toBeInTheDocument();
+    expect(screen.getByText('Master Data')).toBeInTheDocument();
+    expect(screen.getByText('Retur')).toBeInTheDocument();
     expect(screen.getByText('Pembayaran')).toBeInTheDocument();
     expect(screen.getByText('Keuangan')).toBeInTheDocument();
     expect(screen.getByText('Gudang')).toBeInTheDocument();
@@ -51,15 +50,15 @@ describe('Sidebar', () => {
     setupAuth(UserRole.CASHIER);
     renderWithProviders(<Sidebar />);
     expect(screen.getByText('Penjualan')).toBeInTheDocument();
-    expect(screen.getByText('Pelanggan')).toBeInTheDocument();
     expect(screen.queryByText('Pengaturan')).not.toBeInTheDocument();
+    expect(screen.queryByText('Pembelian')).not.toBeInTheDocument();
   });
 
   it('renders only warehouse-permitted items for warehouse role', () => {
     setupAuth(UserRole.WAREHOUSE);
     renderWithProviders(<Sidebar />);
     expect(screen.getByText('Gudang')).toBeInTheDocument();
-    expect(screen.getByText('Barang')).toBeInTheDocument();
+    expect(screen.getByText('Master Data')).toBeInTheDocument();
     expect(screen.queryByText('Penjualan')).not.toBeInTheDocument();
   });
 

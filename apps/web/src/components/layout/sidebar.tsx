@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -13,6 +14,14 @@ import {
   Warehouse,
   BarChart3,
   Settings,
+  ChevronDown,
+  ChevronRight,
+  RotateCcw,
+  Banknote,
+  Receipt,
+  UserCheck,
+  FolderTree,
+  ClipboardList,
   type LucideIcon,
 } from 'lucide-react';
 import { UserRole } from '@kompres/shared';
@@ -25,7 +34,13 @@ interface NavItem {
   href: string;
   icon: LucideIcon;
   roles: UserRole[];
+  children?: { label: string; href: string }[];
 }
+
+const allRoles = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CASHIER, UserRole.WAREHOUSE, UserRole.SALES_REP, UserRole.VIEWER];
+const adminRoles = [UserRole.SUPER_ADMIN, UserRole.ADMIN];
+const warehouseRoles = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.WAREHOUSE];
+const viewerRoles = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.VIEWER];
 
 const navItems: NavItem[] = [
   {
@@ -38,65 +53,109 @@ const navItems: NavItem[] = [
     label: 'Pembelian',
     href: '/purchases',
     icon: Package,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN],
+    roles: adminRoles,
+    children: [
+      { label: 'Pembelian Baru', href: '/purchases/new' },
+      { label: 'Pesanan / Reorder', href: '/orders' },
+    ],
   },
   {
-    label: 'Pelanggan',
-    href: '/customers',
-    icon: Users,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CASHIER, UserRole.SALES_REP],
-  },
-  {
-    label: 'Supplier',
-    href: '/suppliers',
-    icon: Truck,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN],
-  },
-  {
-    label: 'Barang',
+    label: 'Master Data',
     href: '/products',
     icon: Box,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.WAREHOUSE],
+    roles: warehouseRoles,
+    children: [
+      { label: 'Barang', href: '/products' },
+      { label: 'Pelanggan', href: '/customers' },
+      { label: 'Supplier', href: '/suppliers' },
+      { label: 'Salesman', href: '/salesman' },
+      { label: 'Kategori', href: '/categories' },
+    ],
+  },
+  {
+    label: 'Retur',
+    href: '/returns',
+    icon: RotateCcw,
+    roles: adminRoles,
+    children: [
+      { label: 'Retur Penjualan', href: '/returns/sales' },
+      { label: 'Retur Pembelian', href: '/returns/purchases' },
+    ],
   },
   {
     label: 'Pembayaran',
-    href: '/payments',
+    href: '/receivables',
     icon: CreditCard,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN],
+    roles: adminRoles,
+    children: [
+      { label: 'Piutang', href: '/receivables' },
+      { label: 'Hutang', href: '/payables' },
+      { label: 'Giro', href: '/giro' },
+    ],
   },
   {
     label: 'Keuangan',
-    href: '/finance',
+    href: '/cash',
     icon: DollarSign,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN],
+    roles: adminRoles,
+    children: [
+      { label: 'Kas Masuk/Keluar', href: '/cash' },
+      { label: 'Biaya Operasional', href: '/expenses' },
+      { label: 'Setoran Kasir', href: '/deposits/cashier' },
+      { label: 'Deposit Pelanggan', href: '/deposits/customer' },
+      { label: 'Komisi', href: '/commissions' },
+    ],
   },
   {
     label: 'Gudang',
     href: '/inventory',
     icon: Warehouse,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.WAREHOUSE],
+    roles: warehouseRoles,
+    children: [
+      { label: 'Penyesuaian Stok', href: '/inventory/adjustments' },
+      { label: 'Transfer Stok', href: '/inventory/transfers' },
+    ],
   },
   {
     label: 'Laporan',
     href: '/reports',
     icon: BarChart3,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.VIEWER],
+    roles: viewerRoles,
+    children: [
+      { label: 'Penjualan', href: '/reports/sales' },
+      { label: 'Pembelian', href: '/reports/purchases' },
+      { label: 'Retur', href: '/reports/returns' },
+      { label: 'Stok', href: '/reports/stock' },
+      { label: 'Keuangan', href: '/reports/finance' },
+      { label: 'Laba Rugi', href: '/reports/profit-loss' },
+    ],
   },
   {
     label: 'Pengaturan',
     href: '/settings',
     icon: Settings,
-    roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN],
+    roles: adminRoles,
   },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
   const user = useAuthStore((s) => s.user);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const visibleItems = navItems.filter(
     (item) => user && item.roles.includes(user.role)
   );
+
+  const toggleExpand = (href: string) => {
+    setExpanded((prev) => ({ ...prev, [href]: !prev[href] }));
+  };
+
+  const isItemActive = (item: NavItem) => {
+    if (pathname === item.href) return true;
+    if (item.children?.some((c) => pathname === c.href || pathname.startsWith(c.href + '/'))) return true;
+    return pathname.startsWith(item.href + '/');
+  };
 
   return (
     <aside className="flex h-screen w-56 flex-col border-r bg-card">
@@ -104,25 +163,72 @@ export function Sidebar() {
         <span className="text-lg font-bold">POS GROSIR 6.0</span>
       </div>
       <ScrollArea className="flex-1 py-2">
-        <nav className="space-y-1 px-2">
+        <nav className="space-y-0.5 px-2">
           {visibleItems.map((item) => {
-            const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+            const isActive = isItemActive(item);
+            const isOpen = expanded[item.href] ?? isActive;
             const Icon = item.icon;
+            const hasChildren = item.children && item.children.length > 0;
+
             return (
-              <Link
-                key={item.href}
-                href={item.href}
-                data-active={isActive}
-                className={cn(
-                  'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                  isActive
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+              <div key={item.href}>
+                {hasChildren ? (
+                  <button
+                    onClick={() => toggleExpand(item.href)}
+                    className={cn(
+                      'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                      isActive
+                        ? 'bg-primary/10 text-primary'
+                        : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                    )}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span className="flex-1 text-left">{item.label}</span>
+                    {isOpen ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                  </button>
+                ) : (
+                  <Link
+                    href={item.href}
+                    data-active={isActive}
+                    className={cn(
+                      'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                      isActive
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                    )}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </Link>
                 )}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </Link>
+
+                {/* Sub-items */}
+                {hasChildren && isOpen && (
+                  <div className="ml-4 mt-0.5 space-y-0.5 border-l pl-3">
+                    {item.children!.map((child) => {
+                      const childActive = pathname === child.href || pathname.startsWith(child.href + '/');
+                      return (
+                        <Link
+                          key={child.href}
+                          href={child.href}
+                          className={cn(
+                            'block rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                            childActive
+                              ? 'bg-primary text-primary-foreground'
+                              : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                          )}
+                        >
+                          {child.label}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             );
           })}
         </nav>

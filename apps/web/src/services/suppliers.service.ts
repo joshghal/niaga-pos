@@ -8,6 +8,8 @@ export interface Supplier {
   address: string;
   phone: string;
   outstandingAp: string;
+  contactPerson?: string;
+  isActive?: boolean;
 }
 
 export const suppliersService = {
@@ -17,5 +19,24 @@ export const suppliersService = {
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.search) qs.set('search', params.search);
     return apiClient.get<PaginatedResult<Supplier>>(`/suppliers?${qs.toString()}`, { token });
+  },
+
+  async getSupplier(id: string, token?: string): Promise<Supplier> {
+    const res = await apiClient.get<{ message: string; data: Supplier }>(`/suppliers/${id}`, { token });
+    return res.data;
+  },
+
+  async createSupplier(data: Partial<Supplier>, token?: string): Promise<Supplier> {
+    const res = await apiClient.post<{ message: string; data: Supplier }>('/suppliers', data, { token });
+    return res.data;
+  },
+
+  async updateSupplier(id: string, data: Partial<Supplier>, token?: string): Promise<Supplier> {
+    const res = await apiClient.put<{ message: string; data: Supplier }>(`/suppliers/${id}`, data, { token });
+    return res.data;
+  },
+
+  async deleteSupplier(id: string, token?: string): Promise<void> {
+    await apiClient.delete(`/suppliers/${id}`, undefined, { token });
   },
 };
