@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -79,6 +80,18 @@ export class PurchasesController {
       message: 'Pembelian berhasil dikoreksi',
       data: purchase,
     };
+  }
+
+  // ------------------------------------------------------------------
+  // DELETE /api/purchases/:id — delete purchase with FIFO reversal
+  // P2-GAP-06: super_admin only, rejects if items have been sold
+  // ------------------------------------------------------------------
+  @Roles(UserRole.super_admin)
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  async remove(@Param('id', ParseUuidPipe) id: string) {
+    await this.purchasesService.deletePurchase(id);
+    return { message: 'Pembelian berhasil dihapus' };
   }
 
   // ------------------------------------------------------------------

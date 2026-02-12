@@ -16,10 +16,10 @@ import {
  * Maps to the Customer model in Prisma schema.
  */
 export class CreateCustomerDto {
+  @IsOptional()
   @IsString({ message: 'Kode pelanggan harus berupa teks' })
-  @IsNotEmpty({ message: 'Kode pelanggan tidak boleh kosong' })
   @MaxLength(50, { message: 'Kode pelanggan maksimal 50 karakter' })
-  code!: string;
+  code?: string;
 
   @IsString({ message: 'Nama pelanggan harus berupa teks' })
   @IsNotEmpty({ message: 'Nama pelanggan tidak boleh kosong' })

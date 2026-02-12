@@ -92,6 +92,41 @@ export class FinanceService {
   }
 
   /**
+   * P2-GAP-05: Update a manual cash transaction.
+   * Only manual entries (referenceType = null) can be edited.
+   */
+  async updateCashTransaction(
+    id: string,
+    body: { amount?: number; description?: string; transactionDate?: string },
+  ) {
+    const entry = await this.prisma.cashTransaction.findUnique({
+      where: { id },
+    });
+
+    if (!entry) {
+      throw new NotFoundException(`Transaksi kas dengan ID ${id} tidak ditemukan`);
+    }
+
+    if (entry.referenceType) {
+      throw new BadRequestException('Kas hasil transaksi tidak bisa diubah');
+    }
+
+    const updateData: any = {};
+    if (body.amount !== undefined) updateData.amount = body.amount;
+    if (body.description !== undefined) updateData.description = body.description;
+    if (body.transactionDate) updateData.transactionDate = new Date(body.transactionDate);
+
+    const updated = await this.prisma.cashTransaction.update({
+      where: { id },
+      data: updateData,
+    });
+
+    this.logger.log(`Kas manual ${id} diubah`);
+
+    return updated;
+  }
+
+  /**
    * Delete a manual cash transaction.
    * VB6 ref: FrmKas.frm line 860 — auto-generated kas entries (referenceType != null)
    * cannot be deleted: "Kas Hasil Transaksi Tidak Bisa Dihapus"
@@ -622,6 +657,59 @@ export class FinanceService {
     return {
       data,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
+  // ====================================================================
+  // P1-13: Cashier End-of-Day Summary
+  // ====================================================================
+
+  async getCashierSummary(date: string, cashierId?: string) {
+    const targetDate = new Date(date);
+    const nextDate = new Date(date);
+    nextDate.setDate(nextDate.getDate() + 1);
+
+    const operatorFilter = cashierId ? Prisma.sql`AND sh.operator = ${cashierId}` : Prisma.empty;
+
+    const [salesResult, returnsResult, expensesResult, depositsResult] = await Promise.all([
+      this.prisma.$queryRaw<[{total: string}]>`
+        SELECT COALESCE(SUM(total), 0) as total FROM sale_headers sh
+        WHERE sh.sale_date >= ${targetDate}::date AND sh.sale_date < ${nextDate}::date
+        AND sh.payment_type = 'tunai' ${operatorFilter}
+      `,
+      this.prisma.$queryRaw<[{total: string}]>`
+        SELECT COALESCE(SUM(return_value), 0) as total FROM sale_returns sr
+        WHERE sr.return_date >= ${targetDate}::date AND sr.return_date < ${nextDate}::date
+        ${cashierId ? Prisma.sql`AND sr.operator = ${cashierId}` : Prisma.empty}
+      `,
+      this.prisma.$queryRaw<[{total: string}]>`
+        SELECT COALESCE(SUM(amount), 0) as total FROM cash_transactions ct
+        WHERE ct.transaction_date >= ${targetDate}::date AND ct.transaction_date < ${nextDate}::date
+        AND ct.direction = 'keluar'
+        ${cashierId ? Prisma.sql`AND ct.operator = ${cashierId}` : Prisma.empty}
+      `,
+      this.prisma.$queryRaw<[{total: string}]>`
+        SELECT COALESCE(SUM(amount), 0) as total FROM cashier_deposits cd
+        WHERE cd.deposit_date >= ${targetDate}::date AND cd.deposit_date < ${nextDate}::date
+        ${cashierId ? Prisma.sql`AND cd.cashier_name = ${cashierId}` : Prisma.empty}
+      `,
+    ]);
+
+    const salesTotal = Number(salesResult[0].total);
+    const returnsTotal = Number(returnsResult[0].total);
+    const expensesTotal = Number(expensesResult[0].total);
+    const depositsReceived = Number(depositsResult[0].total);
+    const expectedCash = salesTotal - returnsTotal - expensesTotal;
+
+    return {
+      date,
+      cashierId: cashierId ?? 'all',
+      salesTotal,
+      returnsTotal,
+      expensesTotal,
+      depositsReceived,
+      expectedCash,
+      difference: expectedCash - depositsReceived,
     };
   }
 

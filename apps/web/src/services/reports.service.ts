@@ -118,6 +118,83 @@ export interface AdjustmentReportRow {
   operatorName: string;
 }
 
+// Aging Reports
+export interface AgingRow {
+  customerName?: string;
+  supplierName?: string;
+  current: number;
+  days30: number;
+  days60: number;
+  days90: number;
+  over90: number;
+  total: number;
+}
+
+// Stock Card
+export interface StockCardRow {
+  date: string;
+  type: string;
+  reference: string;
+  qtyIn: number;
+  qtyOut: number;
+  balance: number;
+}
+
+// Voided Invoices
+export interface VoidedInvoiceRow {
+  cancellationNo: string;
+  invoiceNumber: string;
+  customerName: string;
+  saleDate: string;
+  total: number;
+  reason: string;
+  operator: string;
+  cancelledAt: string;
+}
+
+// Cashier Summary
+export interface CashierSummaryData {
+  salesToday: number;
+  returnsTotal: number;
+  expensesTotal: number;
+  depositsReceived: number;
+  expectedCash: number;
+}
+
+// Tax PKP
+export interface TaxPkpRow {
+  invoiceNumber: string;
+  saleDate: string;
+  customerCode: string;
+  customerName: string;
+  productCode: string;
+  productName: string;
+  qty: number;
+  dpp: number;
+  ppn: number;
+  total: number;
+}
+
+// Customer × Product
+export interface CustomerProductRow {
+  customerCode: string;
+  customerName: string;
+  productCode: string;
+  productName: string;
+  totalQty: number;
+  totalSales: number;
+}
+
+// Annual Profit Loss
+export interface AnnualProfitLossRow {
+  month: number;
+  sales: number;
+  purchases: number;
+  expenses: number;
+  grossProfit: number;
+  netProfit: number;
+}
+
 export const reportsService = {
   // Sales
   salesByCustomer: (p: ReportParams) => fetchReport<SalesReportRow>('sales/by-customer', p),
@@ -145,4 +222,71 @@ export const reportsService = {
   // Inventory
   stockValuation: (p: ReportParams) => fetchReport<StockValuationRow>('inventory/stock-valuation', p),
   adjustments: (p: ReportParams) => fetchReport<AdjustmentReportRow>('inventory/adjustments', p),
+
+  // Aging
+  arAging: async (token: string): Promise<AgingRow[]> => {
+    const res = await apiClient.get<{ data: AgingRow[] }>('/reports/ar-aging', { token });
+    return res.data;
+  },
+  apAging: async (token: string): Promise<AgingRow[]> => {
+    const res = await apiClient.get<{ data: AgingRow[] }>('/reports/ap-aging', { token });
+    return res.data;
+  },
+
+  // Stock Card
+  stockCard: async (params: { productId: string; startDate: string; endDate: string; token: string }): Promise<StockCardRow[]> => {
+    const qs = new URLSearchParams();
+    qs.set('productId', params.productId);
+    qs.set('startDate', params.startDate);
+    qs.set('endDate', params.endDate);
+    const res = await apiClient.get<{ data: StockCardRow[] }>(`/reports/stock-card?${qs.toString()}`, { token: params.token });
+    return res.data;
+  },
+
+  // Voided Invoices
+  voidedInvoices: (p: ReportParams) => fetchReport<VoidedInvoiceRow>('voided-invoices', p),
+
+  // Cashier Summary
+  cashierSummary: async (params: { date: string; cashierId?: string; token: string }): Promise<CashierSummaryData> => {
+    const qs = new URLSearchParams();
+    qs.set('date', params.date);
+    if (params.cashierId) qs.set('cashierId', params.cashierId);
+    return apiClient.get<CashierSummaryData>(`/finance/cashier-summary?${qs.toString()}`, { token: params.token });
+  },
+
+  // Tax PKP
+  taxPkp: async (params: { from: string; to: string; token: string }): Promise<TaxPkpRow[]> => {
+    const res = await apiClient.get<{ data: TaxPkpRow[] }>(
+      `/reports/tax/pkp?dateFrom=${params.from}&dateTo=${params.to}`,
+      { token: params.token },
+    );
+    return res.data;
+  },
+
+  // Customer × Product cross report
+  customerProduct: async (params: { from: string; to: string; token: string }): Promise<CustomerProductRow[]> => {
+    const res = await apiClient.get<{ data: CustomerProductRow[] }>(
+      `/reports/sales/customer-product?dateFrom=${params.from}&dateTo=${params.to}`,
+      { token: params.token },
+    );
+    return res.data;
+  },
+
+  // Stock Transfers
+  stockTransfers: async (params: { from: string; to: string; view: string; token: string }): Promise<any[]> => {
+    const res = await apiClient.get<{ data: any[] }>(
+      `/reports/inventory/transfers?view=${params.view}&dateFrom=${params.from}&dateTo=${params.to}`,
+      { token: params.token },
+    );
+    return res.data;
+  },
+
+  // Annual Profit Loss
+  annualProfitLoss: async (params: { year: number; token: string }): Promise<AnnualProfitLossRow[]> => {
+    const res = await apiClient.get<{ data: AnnualProfitLossRow[] }>(
+      `/reports/finance/profit-loss-annual?year=${params.year}`,
+      { token: params.token },
+    );
+    return res.data;
+  },
 };

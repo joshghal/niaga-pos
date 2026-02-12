@@ -1,4 +1,5 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import ProductsPage from '@/app/(dashboard)/products/page';
 import { productsService } from '@/services/products.service';
 import { categoriesService } from '@/services/categories.service';
@@ -287,5 +288,40 @@ describe('ProductsPage', () => {
       // Toast error would be called, but we're not testing toast here
       expect(productsService.getProducts).toHaveBeenCalled();
     });
+  });
+
+  // P0-9: Packaging tab
+  it('should render Kemasan tab', async () => {
+    render(<ProductsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Produk A')).toBeInTheDocument();
+    });
+
+    // Check that Kemasan tab exists
+    expect(screen.getByText('Kemasan')).toBeInTheDocument();
+  });
+
+  // P1-6: Commission field
+  it('should render commission field', async () => {
+    render(<ProductsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Produk A')).toBeInTheDocument();
+    });
+
+    // Commission field should exist
+    expect(screen.getByLabelText(/komisi/i)).toBeInTheDocument();
+  });
+
+  it('should render image URL field', async () => {
+    render(<ProductsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Produk A')).toBeInTheDocument();
+    });
+
+    // Image URL field should exist
+    expect(screen.getByLabelText(/url gambar/i)).toBeInTheDocument();
   });
 });

@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 const supplierSchema = z.object({
   code: z.string().min(1, 'Kode supplier wajib diisi'),
@@ -35,6 +36,7 @@ export default function SuppliersPage() {
   const [searchValue, setSearchValue] = useState('');
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [purchaseHistory, setPurchaseHistory] = useState<any[]>([]);
 
   const {
     register,
@@ -65,9 +67,19 @@ export default function SuppliersPage() {
     }
   };
 
+  const loadPurchaseHistory = async (supplierId: string) => {
+    try {
+      const result = await suppliersService.getPurchaseHistory(supplierId, { page: 1, limit: 20 }, accessToken || undefined);
+      setPurchaseHistory(result.data || []);
+    } catch {
+      setPurchaseHistory([]);
+    }
+  };
+
   const handleAdd = () => {
     setMode('add');
     setSelectedSupplier(null);
+    setPurchaseHistory([]);
     reset({
       code: '',
       name: '',
@@ -140,6 +152,7 @@ export default function SuppliersPage() {
         phone: supplier.phone,
         contactPerson: supplier.contactPerson || '',
       });
+      loadPurchaseHistory(supplier.id);
     }
   };
 
@@ -215,69 +228,108 @@ export default function SuppliersPage() {
 
       {/* Edit Form */}
       <Card className="p-4">
-        <h3 className="mb-3 text-sm font-semibold">Detail Supplier</h3>
-        <div className="grid grid-cols-3 gap-3">
-          {/* Row 1 */}
-          <div className="space-y-1">
-            <Label htmlFor="code">Kode Supplier *</Label>
-            <Input
-              id="code"
-              {...register('code')}
-              disabled={mode === 'view'}
-              className={errors.code ? 'border-red-500' : ''}
-            />
-            {errors.code && <p className="text-xs text-red-500">{errors.code.message}</p>}
-          </div>
+        <Tabs defaultValue="detail" className="w-full">
+          <TabsList>
+            <TabsTrigger value="detail">Detail Supplier</TabsTrigger>
+            <TabsTrigger value="purchases" disabled={!selectedSupplier}>
+              Riwayat Pembelian ({purchaseHistory.length})
+            </TabsTrigger>
+          </TabsList>
 
-          <div className="col-span-2 space-y-1">
-            <Label htmlFor="name">Nama Supplier *</Label>
-            <Input
-              id="name"
-              {...register('name')}
-              disabled={mode === 'view'}
-              className={errors.name ? 'border-red-500' : ''}
-            />
-            {errors.name && <p className="text-xs text-red-500">{errors.name.message}</p>}
-          </div>
-
-          {/* Row 2 */}
-          <div className="col-span-2 space-y-1">
-            <Label htmlFor="address">Alamat *</Label>
-            <Input
-              id="address"
-              {...register('address')}
-              disabled={mode === 'view'}
-              className={errors.address ? 'border-red-500' : ''}
-            />
-            {errors.address && <p className="text-xs text-red-500">{errors.address.message}</p>}
-          </div>
-
-          <div className="space-y-1">
-            <Label htmlFor="phone">Telepon *</Label>
-            <Input
-              id="phone"
-              {...register('phone')}
-              disabled={mode === 'view'}
-              className={errors.phone ? 'border-red-500' : ''}
-            />
-            {errors.phone && <p className="text-xs text-red-500">{errors.phone.message}</p>}
-          </div>
-
-          {/* Row 3 */}
-          <div className="space-y-1">
-            <Label htmlFor="contactPerson">Contact Person</Label>
-            <Input id="contactPerson" {...register('contactPerson')} disabled={mode === 'view'} />
-          </div>
-
-          {selectedSupplier && (
-            <div className="space-y-1">
-              <Label className="text-muted-foreground">Saldo Hutang</Label>
-              <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
-                Rp {Number(selectedSupplier.outstandingAp).toLocaleString('id-ID')}
+          <TabsContent value="detail" className="space-y-4">
+            <div className="grid grid-cols-3 gap-3">
+              {/* Row 1 */}
+              <div className="space-y-1">
+                <Label htmlFor="code">Kode Supplier *</Label>
+                <Input
+                  id="code"
+                  {...register('code')}
+                  disabled={mode === 'view'}
+                  className={errors.code ? 'border-red-500' : ''}
+                />
+                {errors.code && <p className="text-xs text-red-500">{errors.code.message}</p>}
               </div>
+
+              <div className="col-span-2 space-y-1">
+                <Label htmlFor="name">Nama Supplier *</Label>
+                <Input
+                  id="name"
+                  {...register('name')}
+                  disabled={mode === 'view'}
+                  className={errors.name ? 'border-red-500' : ''}
+                />
+                {errors.name && <p className="text-xs text-red-500">{errors.name.message}</p>}
+              </div>
+
+              {/* Row 2 */}
+              <div className="col-span-2 space-y-1">
+                <Label htmlFor="address">Alamat *</Label>
+                <Input
+                  id="address"
+                  {...register('address')}
+                  disabled={mode === 'view'}
+                  className={errors.address ? 'border-red-500' : ''}
+                />
+                {errors.address && <p className="text-xs text-red-500">{errors.address.message}</p>}
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="phone">Telepon *</Label>
+                <Input
+                  id="phone"
+                  {...register('phone')}
+                  disabled={mode === 'view'}
+                  className={errors.phone ? 'border-red-500' : ''}
+                />
+                {errors.phone && <p className="text-xs text-red-500">{errors.phone.message}</p>}
+              </div>
+
+              {/* Row 3 */}
+              <div className="space-y-1">
+                <Label htmlFor="contactPerson">Contact Person</Label>
+                <Input id="contactPerson" {...register('contactPerson')} disabled={mode === 'view'} />
+              </div>
+
+              {selectedSupplier && (
+                <div className="space-y-1">
+                  <Label className="text-muted-foreground">Saldo Hutang</Label>
+                  <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                    Rp {Number(selectedSupplier.outstandingAp).toLocaleString('id-ID')}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </TabsContent>
+
+          <TabsContent value="purchases" className="space-y-3">
+            {purchaseHistory.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Belum ada riwayat pembelian</p>
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 text-left">Tanggal</th>
+                    <th className="py-2 text-left">No Faktur</th>
+                    <th className="py-2 text-left">Tipe</th>
+                    <th className="py-2 text-left">Total</th>
+                    <th className="py-2 text-left">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {purchaseHistory.map((p: any, idx: number) => (
+                    <tr key={idx} className="border-b">
+                      <td className="py-2">{p.purchaseDate ? new Date(p.purchaseDate).toLocaleDateString('id-ID') : '-'}</td>
+                      <td className="py-2 font-mono text-xs">{p.invoiceNumber || '-'}</td>
+                      <td className="py-2">{p.purchaseType || '-'}</td>
+                      <td className="py-2">{Number(p.total || 0).toLocaleString('id-ID')}</td>
+                      <td className="py-2">{p.settlement === 'lunas' ? 'Lunas' : 'Belum Lunas'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </TabsContent>
+        </Tabs>
       </Card>
 
       {/* Delete Confirmation Dialog */}

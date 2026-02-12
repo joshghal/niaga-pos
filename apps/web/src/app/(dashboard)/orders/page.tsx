@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { ColumnDef } from '@tanstack/react-table';
-import { Calculator, Save } from 'lucide-react';
+import { Calculator, Save, PackageCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
@@ -15,6 +16,8 @@ import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { reorderService } from '@/services/reorder.service';
 import { suppliersService } from '@/services/suppliers.service';
+import { purchaseOrdersService, PurchaseOrder } from '@/services/purchase-orders.service';
+import { Badge } from '@/components/ui/badge';
 
 interface ReorderSuggestion {
   productId: string;
@@ -39,6 +42,7 @@ interface OrderHistory {
 type CalculationMethod = 'stockMax' | 'movement';
 
 export default function OrdersPage() {
+  const router = useRouter();
   const accessToken = useAuthStore((state) => state.accessToken);
   const [activeTab, setActiveTab] = useState('suggestions');
 
@@ -63,6 +67,11 @@ export default function OrdersPage() {
     return firstDay.toISOString().slice(0, 10);
   });
   const [historyEndDate, setHistoryEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  // Purchase Orders tab state
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [poLoading, setPoLoading] = useState(false);
+  const [poPagination, setPoPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
 
   useHotkeys({
     f4: () => handleSaveOrder(),
@@ -144,6 +153,95 @@ export default function OrdersPage() {
       header: 'Satuan',
     },
   ];
+
+  const statusLabels: Record<string, string> = {
+    pending: 'Menunggu',
+    partial: 'Sebagian',
+    received: 'Diterima',
+    cancelled: 'Dibatalkan',
+  };
+
+  const poColumns: ColumnDef<PurchaseOrder>[] = [
+    {
+      accessorKey: 'orderNumber',
+      header: 'No. PO',
+    },
+    {
+      accessorKey: 'orderDate',
+      header: 'Tanggal',
+      cell: ({ row }) => new Date(row.original.orderDate).toLocaleDateString('id-ID'),
+    },
+    {
+      id: 'supplier',
+      header: 'Supplier',
+      cell: ({ row }) => row.original.supplier ? `${row.original.supplier.code} - ${row.original.supplier.name}` : '-',
+    },
+    {
+      accessorKey: 'status',
+      header: 'Status',
+      cell: ({ row }) => (
+        <Badge variant={row.original.status === 'received' ? 'default' : row.original.status === 'cancelled' ? 'destructive' : 'secondary'}>
+          {statusLabels[row.original.status] || row.original.status}
+        </Badge>
+      ),
+    },
+    {
+      id: 'items',
+      header: 'Jumlah Item',
+      cell: ({ row }) => row.original.details?.length || 0,
+    },
+    {
+      id: 'actions',
+      header: 'Aksi',
+      cell: ({ row }) => {
+        if (row.original.status === 'pending') {
+          return (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleReceiveOrder(row.original.id);
+              }}
+            >
+              <PackageCheck className="mr-1 h-3 w-3" />
+              Terima
+            </Button>
+          );
+        }
+        return null;
+      },
+    },
+  ];
+
+  const loadPurchaseOrders = async () => {
+    if (!accessToken) return;
+    setPoLoading(true);
+    try {
+      const result = await purchaseOrdersService.getOrders(
+        { page: poPagination.page, limit: poPagination.limit },
+        accessToken || undefined,
+      );
+      setPurchaseOrders(result.data);
+      setPoPagination((prev) => ({ ...prev, total: result.meta.total, totalPages: result.meta.totalPages }));
+    } catch (error) {
+      toast.error('Gagal memuat purchase orders');
+      console.error(error);
+    } finally {
+      setPoLoading(false);
+    }
+  };
+
+  const handleReceiveOrder = async (orderId: string) => {
+    if (!accessToken) return;
+    try {
+      await purchaseOrdersService.receiveOrder(orderId, accessToken || undefined);
+      toast.success('Pesanan berhasil diterima');
+      loadPurchaseOrders();
+    } catch (error: any) {
+      toast.error('Gagal menerima pesanan: ' + (error.message || 'Unknown error'));
+    }
+  };
 
   const fetchSuppliers = async (search: string) => {
     if (!accessToken) return [];
@@ -250,7 +348,10 @@ export default function OrdersPage() {
     if (activeTab === 'history') {
       loadHistory();
     }
-  }, [activeTab, accessToken]);
+    if (activeTab === 'purchase-orders') {
+      loadPurchaseOrders();
+    }
+  }, [activeTab, accessToken, poPagination.page]);
 
   return (
     <div className="p-6 space-y-4">
@@ -262,6 +363,7 @@ export default function OrdersPage() {
         <TabsList>
           <TabsTrigger value="suggestions">Saran Pemesanan</TabsTrigger>
           <TabsTrigger value="history">Riwayat</TabsTrigger>
+          <TabsTrigger value="purchase-orders">Purchase Orders</TabsTrigger>
         </TabsList>
 
         {/* Suggestions Tab */}
@@ -339,6 +441,32 @@ export default function OrdersPage() {
               <Save className="mr-2 h-4 w-4" />
               Simpan
             </Button>
+            <Button
+              onClick={() => {
+                const itemsToConvert = suggestions.filter((s) => s.orderQty > 0);
+                if (itemsToConvert.length === 0) {
+                  toast.error('Tidak ada barang yang dipesan');
+                  return;
+                }
+                const params = new URLSearchParams();
+                params.set('fromOrder', JSON.stringify(itemsToConvert.map((s) => ({
+                  productId: s.productId,
+                  code: s.productCode,
+                  name: s.productName,
+                  unit: s.unit,
+                  qty: s.orderQty,
+                  purchasePrice: s.purchasePrice,
+                }))));
+                if (supplierId) params.set('supplierId', supplierId);
+                router.push(`/purchases/new?${params.toString()}`);
+              }}
+              disabled={suggestions.filter((s) => s.orderQty > 0).length === 0}
+              variant="outline"
+              data-testid="terima-barang-btn"
+            >
+              <PackageCheck className="mr-2 h-4 w-4" />
+              Terima Barang
+            </Button>
           </div>
 
           {/* Suggestions Grid */}
@@ -381,6 +509,17 @@ export default function OrdersPage() {
             columns={historyColumns}
             data={history}
             loading={historyLoading}
+          />
+        </TabsContent>
+
+        {/* Purchase Orders Tab */}
+        <TabsContent value="purchase-orders" className="space-y-4">
+          <DataTable
+            columns={poColumns}
+            data={purchaseOrders}
+            loading={poLoading}
+            pagination={poPagination}
+            onPageChange={(page) => setPoPagination((prev) => ({ ...prev, page }))}
           />
         </TabsContent>
       </Tabs>

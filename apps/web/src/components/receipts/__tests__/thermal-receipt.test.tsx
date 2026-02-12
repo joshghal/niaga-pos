@@ -99,4 +99,44 @@ describe('ThermalReceipt', () => {
     );
     expect(screen.getByText(/Pembayaran: TUNAI/)).toBeInTheDocument();
   });
+
+  // Fix 23: Customer address
+  it('renders customer address when provided', () => {
+    renderWithProviders(
+      <ThermalReceipt
+        {...saleData}
+        customerAddress="Jl. Merdeka No. 5, Jakarta"
+      />
+    );
+    expect(screen.getByText('Jl. Merdeka No. 5, Jakarta')).toBeInTheDocument();
+  });
+
+  // Fix 24: Footer notes
+  it('renders footer notes when provided', () => {
+    renderWithProviders(
+      <ThermalReceipt
+        {...saleData}
+        note1="Barang yang sudah dibeli tidak dapat dikembalikan"
+        note2="Garansi 7 hari"
+      />
+    );
+    expect(screen.getByText('Barang yang sudah dibeli tidak dapat dikembalikan')).toBeInTheDocument();
+    expect(screen.getByText('Garansi 7 hari')).toBeInTheDocument();
+  });
+
+  // Fix 25: Customer points > 0
+  it('renders customer points when greater than 0', () => {
+    renderWithProviders(
+      <ThermalReceipt {...saleData} customerPoints={1500} />
+    );
+    expect(screen.getByText(/Poin: 1\.500/)).toBeInTheDocument();
+  });
+
+  // Fix 25: Customer points = 0 should NOT render
+  it('does not render customer points when 0', () => {
+    renderWithProviders(
+      <ThermalReceipt {...saleData} customerPoints={0} />
+    );
+    expect(screen.queryByText(/Poin:/)).not.toBeInTheDocument();
+  });
 });

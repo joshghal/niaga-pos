@@ -17,9 +17,14 @@ const paymentOptions = [
   { value: PaymentType.CREDIT_CARD, label: 'Kartu Kredit' },
   { value: PaymentType.DEBIT_CARD, label: 'Kartu Debit' },
   { value: PaymentType.TRANSFER, label: 'Transfer' },
+  { value: 'giro' as any, label: 'Giro' },
 ];
 
-export function PosFooter() {
+interface PosFooterProps {
+  customerPoints?: number;
+}
+
+export function PosFooter({ customerPoints = 0 }: PosFooterProps) {
   const subtotal = usePosStore((s) => s.getSubtotal());
   const taxTotal = usePosStore((s) => s.getTaxTotal());
   const grandTotal = usePosStore((s) => s.getGrandTotal());
@@ -33,6 +38,14 @@ export function PosFooter() {
   const setCardNumber = usePosStore((s) => s.setCardNumber);
   const bankName = usePosStore((s) => s.bankName);
   const setBankName = usePosStore((s) => s.setBankName);
+  const giroNumber = usePosStore((s) => s.giroNumber);
+  const setGiroNumber = usePosStore((s) => s.setGiroNumber);
+  const giroDueDate = usePosStore((s) => s.giroDueDate);
+  const setGiroDueDate = usePosStore((s) => s.setGiroDueDate);
+  const headerDiscount = usePosStore((s) => s.headerDiscount);
+  const setHeaderDiscount = usePosStore((s) => s.setHeaderDiscount);
+  const pointsRedeemed = usePosStore((s) => s.pointsRedeemed);
+  const setPointsRedeemed = usePosStore((s) => s.setPointsRedeemed);
   const clear = usePosStore((s) => s.clear);
 
   return (
@@ -93,7 +106,69 @@ export function PosFooter() {
             className="mt-2 max-w-[200px]"
           />
         )}
+
+        {paymentType === ('giro' as any) && (
+          <>
+            <Input
+              placeholder="Nomor Giro"
+              value={giroNumber}
+              onChange={(e) => setGiroNumber(e.target.value)}
+              className="mt-2 max-w-[200px]"
+            />
+            <Input
+              placeholder="Jatuh Tempo Giro"
+              type="date"
+              value={giroDueDate}
+              onChange={(e) => setGiroDueDate(e.target.value)}
+              className="mt-2 max-w-[200px]"
+            />
+          </>
+        )}
       </div>
+
+      {/* Header Discount */}
+      <div className="space-y-1">
+        <Label className="text-xs font-semibold uppercase text-muted-foreground">
+          Diskon Transaksi
+        </Label>
+        <div className="flex items-center gap-1">
+          <Input
+            type="number"
+            min="0"
+            max="100"
+            value={headerDiscount || ''}
+            onChange={(e) => setHeaderDiscount(Number(e.target.value))}
+            className="w-20 h-8"
+            placeholder="0"
+          />
+          <span className="text-sm text-muted-foreground">%</span>
+        </div>
+      </div>
+
+      {/* Points Redemption */}
+      {customerPoints > 0 && (
+        <div className="space-y-1">
+          <Label className="text-xs font-semibold uppercase text-muted-foreground">
+            Tukar Poin
+          </Label>
+          <div className="text-xs text-muted-foreground">
+            Saldo: <span className="font-mono font-semibold">{formatNumber(customerPoints)}</span> poin
+          </div>
+          <div className="flex items-center gap-1">
+            <Input
+              type="number"
+              min="0"
+              max={customerPoints}
+              value={pointsRedeemed || ''}
+              onChange={(e) => setPointsRedeemed(Math.min(Number(e.target.value), customerPoints))}
+              className="w-24 h-8"
+              placeholder="0"
+              data-testid="points-redeem-input"
+            />
+            <span className="text-xs text-muted-foreground">poin</span>
+          </div>
+        </div>
+      )}
 
       {/* Totals */}
       <div className="ml-auto space-y-1 text-right">

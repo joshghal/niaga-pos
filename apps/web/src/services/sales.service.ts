@@ -12,6 +12,10 @@ export interface CreateSalePayload {
   notes?: string;
   cardNumber?: string;
   bankName?: string;
+  useDeposit?: boolean;
+  giroNumber?: string;
+  giroDueDate?: string;
+  discount?: number;
   items: Array<{
     productId: string;
     quantity: number;
@@ -33,6 +37,10 @@ export interface Sale {
   downPayment: string;
   totalPaid: string;
   remaining: string;
+  settlement?: string;
+  discount?: string;
+  profit?: string;
+  isCancelled?: boolean;
   notes?: string;
   customer?: { code: string; name: string };
   items?: Array<{
@@ -57,6 +65,19 @@ export const salesService = {
   async getSale(id: string, token: string): Promise<Sale> {
     const res = await apiClient.get<{ message: string; data: Sale }>(`/sales/${id}`, { token });
     return res.data;
+  },
+
+  async listSales(params?: Record<string, string>, token?: string) {
+    const qs = new URLSearchParams(params);
+    return apiClient.get<{ data: Sale[]; meta: any }>(`/sales?${qs.toString()}`, { token });
+  },
+
+  async correctSale(id: string, payload: CreateSalePayload, token: string) {
+    return apiClient.put<{ message: string; data: { id: string; invoiceNumber: string } }>(
+      `/sales/${id}`,
+      payload,
+      { token }
+    );
   },
 
   async cancelSale(id: string, reason: string, token: string) {

@@ -290,15 +290,29 @@ export class ProductsService {
   // create — create product + optional prices in a transaction
   // ====================================================================
 
+  /**
+   * Auto-generate a product code if not provided.
+   */
+  private async generateProductCode(): Promise<string> {
+    const count = await this.prisma.product.count();
+    const seq = String(count + 1).padStart(6, '0');
+    return `PRD-${seq}`;
+  }
+
   async create(dto: CreateProductDto) {
+    // Auto-generate code if not provided
+    if (!dto.code) {
+      dto.code = await this.generateProductCode();
+    }
+
     // Check for duplicate code
     const existing = await this.prisma.product.findUnique({
-      where: { code: dto.code },
+      where: { code: dto.code! },
     });
 
     if (existing) {
       throw new ConflictException(
-        `Kode barang "${dto.code}" sudah digunakan`,
+        `Kode barang "${dto.code!}" sudah digunakan`,
       );
     }
 
@@ -329,11 +343,12 @@ export class ProductsService {
     }
 
     const { prices, ...productData } = dto;
+    const code = productData.code!; // guaranteed by auto-gen above
 
     return this.prisma.$transaction(async (tx) => {
       const product = await tx.product.create({
         data: {
-          code: productData.code,
+          code,
           name: productData.name,
           unit: productData.unit,
           barcode: productData.barcode,
@@ -357,6 +372,7 @@ export class ProductsService {
           defaultDiscount: productData.defaultDiscount ?? 0,
           defaultSupplierId: productData.defaultSupplierId,
           imageUrl: productData.imageUrl,
+          isPriceLocked: productData.isPriceLocked ?? false,
         },
       });
 
@@ -470,6 +486,7 @@ export class ProductsService {
           ...(productData.defaultDiscount !== undefined && { defaultDiscount: productData.defaultDiscount }),
           ...(productData.defaultSupplierId !== undefined && { defaultSupplierId: productData.defaultSupplierId }),
           ...(productData.imageUrl !== undefined && { imageUrl: productData.imageUrl }),
+          ...(productData.isPriceLocked !== undefined && { isPriceLocked: productData.isPriceLocked }),
         },
       });
 

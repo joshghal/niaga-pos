@@ -91,6 +91,7 @@ describe('CategoriesPage', () => {
         {
           name: 'Pakaian',
           description: 'Produk pakaian',
+          parentId: null,
         },
         'test-token',
       );

@@ -62,4 +62,43 @@ describe('PosFooter', () => {
     renderWithProviders(<PosFooter />);
     expect(screen.getByRole('button', { name: /batal/i })).toBeInTheDocument();
   });
+
+  it('renders header discount input', () => {
+    renderWithProviders(<PosFooter />);
+    expect(screen.getByText('Diskon Transaksi')).toBeInTheDocument();
+  });
+
+  it('applies header discount to grand total', () => {
+    usePosStore.getState().addItem({
+      productId: 'p1', code: 'BRG001', name: 'Test',
+      unit: 'PCS', sellPrice: 100000, costPrice: 80000, stockActual: 50,
+    });
+    usePosStore.getState().setHeaderDiscount(10);
+    renderWithProviders(<PosFooter />);
+    // 100000 - 10% = 90000
+    expect(screen.getByText(/90\.000/)).toBeInTheDocument();
+  });
+
+  // P1-GAP-07: Points redemption
+  it('shows points redemption section when customer has points', () => {
+    renderWithProviders(<PosFooter customerPoints={5000} />);
+    expect(screen.getByText('Tukar Poin')).toBeInTheDocument();
+    expect(screen.getByText(/5\.000/)).toBeInTheDocument();
+  });
+
+  it('hides points redemption when customer has no points', () => {
+    renderWithProviders(<PosFooter customerPoints={0} />);
+    expect(screen.queryByText('Tukar Poin')).not.toBeInTheDocument();
+  });
+
+  it('deducts redeemed points from grand total', () => {
+    usePosStore.getState().addItem({
+      productId: 'p1', code: 'BRG001', name: 'Test',
+      unit: 'PCS', sellPrice: 100000, costPrice: 80000, stockActual: 50,
+    });
+    usePosStore.getState().setPointsRedeemed(10000);
+    renderWithProviders(<PosFooter customerPoints={15000} />);
+    // 100000 - 10000 = 90000
+    expect(screen.getByText(/90\.000/)).toBeInTheDocument();
+  });
 });

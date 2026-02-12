@@ -36,10 +36,10 @@ export class ProductPriceDto {
  * Maps to the Product model in Prisma schema.
  */
 export class CreateProductDto {
+  @IsOptional()
   @IsString({ message: 'Kode barang harus berupa teks' })
-  @IsNotEmpty({ message: 'Kode barang tidak boleh kosong' })
   @MaxLength(50, { message: 'Kode barang maksimal 50 karakter' })
-  code!: string;
+  code?: string;
 
   @IsString({ message: 'Nama barang harus berupa teks' })
   @IsNotEmpty({ message: 'Nama barang tidak boleh kosong' })
@@ -148,6 +148,10 @@ export class CreateProductDto {
   @IsOptional()
   @IsString({ message: 'Deskripsi harus berupa teks' })
   description?: string;
+
+  @IsOptional()
+  @IsBoolean({ message: 'isPriceLocked harus berupa boolean' })
+  isPriceLocked?: boolean;
 
   @IsOptional()
   @IsArray({ message: 'Daftar harga harus berupa array' })

@@ -2784,17 +2784,12 @@ describe('Priority 2 Feature Tests', () => {
   // ====================================================================
 
   it('#P2-20 Profit-based loyalty mode calculates points from profit', async () => {
-    // Create loyalty_mode setting = 'profit'
+    // Update loyalty_mode setting to 'profit' (seeded as 'per_item')
     await request(server)
-      .post('/api/settings')
+      .put('/api/settings')
       .set('Authorization', `Bearer ${tokens.adminToken}`)
-      .send({
-        key: 'loyalty_mode',
-        value: 'profit',
-        valueType: 'string',
-        category: 'loyalty',
-      })
-      .expect(201);
+      .send({ settings: [{ key: 'loyalty_mode', value: 'profit' }] })
+      .expect(200);
 
     // Create a dedicated product for profit mode test
     const prodRes = await request(server)

@@ -19,6 +19,7 @@ export interface Product {
   defaultDiscount?: string;
   isActive?: boolean;
   isService?: boolean;
+  isPriceLocked?: boolean;
   categoryId?: number;
   category?: { id: number; name: string };
   defaultSupplierId?: string;
@@ -40,11 +41,12 @@ export interface ProductPrice {
 }
 
 export const productsService = {
-  async getProducts(params?: PaginationQuery, token?: string): Promise<PaginatedResult<Product>> {
+  async getProducts(params?: PaginationQuery & { categoryId?: number }, token?: string): Promise<PaginatedResult<Product>> {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.search) qs.set('search', params.search);
+    if (params?.categoryId) qs.set('categoryId', String(params.categoryId));
     return apiClient.get<PaginatedResult<Product>>(`/products?${qs.toString()}`, { token });
   },
 

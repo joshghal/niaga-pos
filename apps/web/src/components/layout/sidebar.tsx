@@ -22,6 +22,7 @@ import {
   UserCheck,
   FolderTree,
   ClipboardList,
+  Search,
   type LucideIcon,
 } from 'lucide-react';
 import { UserRole } from '@kompres/shared';
@@ -48,6 +49,10 @@ const navItems: NavItem[] = [
     href: '/pos',
     icon: ShoppingCart,
     roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CASHIER, UserRole.SALES_REP],
+    children: [
+      { label: 'Kasir (POS)', href: '/pos' },
+      { label: 'Daftar Penjualan', href: '/sales' },
+    ],
   },
   {
     label: 'Pembelian',
@@ -55,6 +60,7 @@ const navItems: NavItem[] = [
     icon: Package,
     roles: adminRoles,
     children: [
+      { label: 'Daftar Pembelian', href: '/purchases' },
       { label: 'Pembelian Baru', href: '/purchases/new' },
       { label: 'Pesanan / Reorder', href: '/orders' },
     ],
@@ -70,6 +76,7 @@ const navItems: NavItem[] = [
       { label: 'Supplier', href: '/suppliers' },
       { label: 'Salesman', href: '/salesman' },
       { label: 'Kategori', href: '/categories' },
+      { label: 'Promosi', href: '/promotions' },
     ],
   },
   {
@@ -114,6 +121,8 @@ const navItems: NavItem[] = [
     children: [
       { label: 'Penyesuaian Stok', href: '/inventory/adjustments' },
       { label: 'Transfer Stok', href: '/inventory/transfers' },
+      { label: 'Stock Opname', href: '/inventory/stock-opname' },
+      { label: 'Cek Harga', href: '/price-check' },
     ],
   },
   {
@@ -128,6 +137,18 @@ const navItems: NavItem[] = [
       { label: 'Stok', href: '/reports/stock' },
       { label: 'Keuangan', href: '/reports/finance' },
       { label: 'Laba Rugi', href: '/reports/profit-loss' },
+      { label: 'Aging Piutang', href: '/reports/ar-aging' },
+      { label: 'Aging Hutang', href: '/reports/ap-aging' },
+      { label: 'Kartu Stok', href: '/reports/stock-card' },
+      { label: 'Rangkuman Kasir', href: '/reports/cashier-summary' },
+      { label: 'Faktur Batal', href: '/reports/voided-invoices' },
+      { label: 'Deposit Pelanggan', href: '/reports/deposits' },
+      { label: 'Penukaran Poin', href: '/reports/points-redemption' },
+      { label: 'Penjualan Bulanan', href: '/reports/monthly-sales' },
+      { label: 'Laporan PKP', href: '/reports/tax-pkp' },
+      { label: 'Pelanggan x Produk', href: '/reports/customer-product' },
+      { label: 'Transfer Stok', href: '/reports/stock-transfers' },
+      { label: 'Laba Rugi Tahunan', href: '/reports/annual-profit-loss' },
     ],
   },
   {
@@ -135,6 +156,10 @@ const navItems: NavItem[] = [
     href: '/settings',
     icon: Settings,
     roles: adminRoles,
+    children: [
+      { label: 'Umum', href: '/settings' },
+      { label: 'Pengguna', href: '/settings/users' },
+    ],
   },
 ];
 

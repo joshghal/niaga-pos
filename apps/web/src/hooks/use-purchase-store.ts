@@ -16,6 +16,8 @@ interface PurchaseItem {
   disc4: number;
   taxPct: number;
   lineTotal: number;
+  lastPurchasePrice: number;
+  margin: number;
 }
 
 interface AddPurchaseItemInput {
@@ -31,6 +33,8 @@ interface AddPurchaseItemInput {
   disc3?: number;
   disc4?: number;
   taxPct?: number;
+  lastPurchasePrice?: number;
+  margin?: number;
 }
 
 interface PurchaseState {
@@ -118,6 +122,8 @@ export const usePurchaseStore = create<PurchaseState>((set, get) => ({
         disc4,
         taxPct: input.taxPct ?? 0,
         lineTotal,
+        lastPurchasePrice: input.lastPurchasePrice ?? 0,
+        margin: input.margin ?? 0,
       }],
     }));
   },
@@ -164,7 +170,7 @@ export const usePurchaseStore = create<PurchaseState>((set, get) => ({
   setPurchaseDate: (date) => set({ purchaseDate: date }),
   setInvoiceNumber: (num) => set({ invoiceNumber: num }),
   setDueDate: (date) => set({ dueDate: date }),
-  setNotes: (notes) => set({ notes }),
+  setNotes: (notes) => set({ notes: notes.slice(0, 100) }),
 
   getSubtotal: () => {
     const { items } = get();

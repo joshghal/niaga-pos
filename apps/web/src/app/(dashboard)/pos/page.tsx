@@ -11,11 +11,18 @@ import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { customersService, type CustomerDetail } from '@/services/customers.service';
 import { Input } from '@/components/ui/input';
-import type { Product } from '@/services/products.service';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
+import { ScanBarcode } from 'lucide-react';
+import { productsService, type Product } from '@/services/products.service';
+import { toast } from 'sonner';
 
 export default function PosPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [customerData, setCustomerData] = useState<CustomerDetail | null>(null);
+  const [barcodeInput, setBarcodeInput] = useState('');
+  const [scannerMode, setScannerMode] = useState(false);
   const addItem = usePosStore((s) => s.addItem);
   const removeItem = usePosStore((s) => s.removeItem);
   const updateItemDiscount = usePosStore((s) => s.updateItemDiscount);
@@ -25,7 +32,11 @@ export default function PosPage() {
   const setCustomerId = usePosStore((s) => s.setCustomerId);
   const notes = usePosStore((s) => s.notes);
   const setNotes = usePosStore((s) => s.setNotes);
+  const costPriceMode = usePosStore((s) => s.costPriceMode);
+  const setCostPriceMode = usePosStore((s) => s.setCostPriceMode);
   const accessToken = useAuthStore((s) => s.accessToken);
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'admin';
 
   const handleDeleteLast = useCallback(() => {
     const currentItems = usePosStore.getState().items;
@@ -47,6 +58,7 @@ export default function PosPage() {
       trigger?.focus();
       trigger?.click();
     },
+    'ctrl+b': () => setScannerMode((prev) => !prev),
     escape: () => {
       if (searchOpen) {
         setSearchOpen(false);
@@ -90,7 +102,10 @@ export default function PosPage() {
 
   const isUmum = customerData?.code === '0000';
 
-  const handleProductSelect = (product: Product) => {
+  const handleProductSelect = (product: Product, qty?: number) => {
+    const packInfo = product.packQuantity && product.packQuantity > 1
+      ? `1 ${product.unit} = ${product.packQuantity} Pcs`
+      : undefined;
     addItem({
       productId: product.id,
       code: product.code,
@@ -100,16 +115,81 @@ export default function PosPage() {
       costPrice: Number(product.costPrice),
       stockActual: product.stockActual,
       taxPct: product.taxRate ?? 0,
+      qty,
+      packInfo,
     });
+  };
+
+  const handleBarcodeScan = async (input: string) => {
+    if (!input.trim()) return;
+    let barcode = input.trim();
+    let qty: number | undefined;
+
+    // Parse N*CODE pattern (e.g., "5*ABC123")
+    const wildcardMatch = barcode.match(/^(\d+)\*(.+)$/);
+    if (wildcardMatch) {
+      qty = parseInt(wildcardMatch[1], 10);
+      barcode = wildcardMatch[2];
+    }
+
+    try {
+      const product = await productsService.lookupProduct(barcode, accessToken || '');
+      handleProductSelect(product, qty);
+    } catch {
+      toast.error(`Barang tidak ditemukan: ${barcode}`);
+    }
+    setBarcodeInput('');
   };
 
   return (
     <div className="flex h-full flex-col gap-4">
-      <PosHeader />
+      <div className="flex items-center justify-between">
+        <PosHeader />
+        <div className="flex items-center gap-3 px-4">
+          <Button
+            variant={scannerMode ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setScannerMode((prev) => !prev)}
+            title="Mode Scanner (Ctrl+B)"
+            data-testid="scanner-toggle"
+            className="gap-1.5"
+          >
+            <ScanBarcode className="h-4 w-4" />
+            {scannerMode ? 'Scanner ON' : 'Scanner'}
+          </Button>
+          {isAdmin && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="cost-price-mode"
+                checked={costPriceMode}
+                onCheckedChange={(checked) => setCostPriceMode(!!checked)}
+                data-testid="cost-price-toggle"
+              />
+              <Label htmlFor="cost-price-mode" className="cursor-pointer text-sm">
+                Jual Modal
+              </Label>
+            </div>
+          )}
+        </div>
+      </div>
       <div className="flex-1 overflow-auto">
         <PosGrid />
       </div>
-      <div className="px-4">
+      <div className="flex gap-2 px-4">
+        <Input
+          placeholder="Scan barcode (contoh: 5*ABC123)..."
+          value={barcodeInput}
+          onChange={(e) => setBarcodeInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleBarcodeScan(barcodeInput);
+            }
+          }}
+          className={`max-w-xs ${scannerMode ? 'ring-2 ring-primary border-primary' : ''}`}
+          data-testid="barcode-input"
+          autoFocus={scannerMode}
+        />
         <Input
           placeholder="Catatan..."
           value={notes}
@@ -117,13 +197,14 @@ export default function PosPage() {
           className="max-w-md"
         />
       </div>
-      <PosFooter />
+      <PosFooter customerPoints={customerData?.points ? Number(customerData.points) : 0} />
       <div className="flex justify-end gap-2 px-4 pb-2">
         <PosSaveButton
           isUmum={isUmum}
           creditLimit={customerData ? Number(customerData.creditLimit) : undefined}
           outstandingAr={customerData ? Number(customerData.outstandingAr) : undefined}
           customerName={customerData?.name}
+          depositBalance={customerData ? Number(customerData.depositBalance) : undefined}
         />
       </div>
       <ProductSearch

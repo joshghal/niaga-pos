@@ -127,20 +127,34 @@ export class CustomersService {
   // ------------------------------------------------------------------
   // create — new customer
   // ------------------------------------------------------------------
+  /**
+   * Auto-generate a customer code if not provided.
+   */
+  private async generateCustomerCode(): Promise<string> {
+    const count = await this.prisma.customer.count();
+    const seq = String(count + 1).padStart(6, '0');
+    return `CST-${seq}`;
+  }
+
   async create(dto: CreateCustomerDto) {
+    // Auto-generate code if not provided
+    if (!dto.code) {
+      dto.code = await this.generateCustomerCode();
+    }
+
     // Check for duplicate code
     const existing = await this.prisma.customer.findUnique({
-      where: { code: dto.code },
+      where: { code: dto.code! },
     });
 
     if (existing) {
       throw new ConflictException(
-        `Kode pelanggan '${dto.code}' sudah digunakan`,
+        `Kode pelanggan '${dto.code!}' sudah digunakan`,
       );
     }
 
     const data: Prisma.CustomerCreateInput = {
-      code: dto.code,
+      code: dto.code!, // guaranteed by auto-gen above
       name: dto.name,
       address: dto.address,
       phone: dto.phone,

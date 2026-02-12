@@ -15,10 +15,10 @@ export class CreateSupplierDto {
    * Supplier code (unique identifier).
    * @example "SUP001"
    */
+  @IsOptional()
   @IsString({ message: 'Kode supplier harus berupa teks' })
-  @IsNotEmpty({ message: 'Kode supplier tidak boleh kosong' })
   @MaxLength(50, { message: 'Kode supplier maksimal 50 karakter' })
-  code!: string;
+  code?: string;
 
   /**
    * Supplier name.

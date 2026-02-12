@@ -49,6 +49,25 @@ jest.mock('@/services/reorder.service', () => ({
   },
 }));
 
+jest.mock('@/services/purchase-orders.service', () => ({
+  purchaseOrdersService: {
+    getOrders: jest.fn().mockResolvedValue({
+      data: [
+        {
+          id: 'po1',
+          orderNumber: 'PO-000001',
+          orderDate: '2026-02-11',
+          status: 'pending',
+          supplier: { id: 's1', code: 'SUP001', name: 'Supplier A' },
+          details: [{ id: 'd1', productId: 'p1', quantity: 10, receivedQty: 0, unitPrice: 5000 }],
+        },
+      ],
+      meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+    }),
+    receiveOrder: jest.fn().mockResolvedValue({ purchaseOrder: {}, purchase: {} }),
+  },
+}));
+
 jest.mock('@/services/suppliers.service', () => ({
   suppliersService: {
     getSuppliers: jest.fn().mockResolvedValue({
@@ -69,8 +88,9 @@ jest.mock('@/hooks/use-auth', () => {
   };
 });
 
+const mockPush = jest.fn();
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   usePathname: () => '/orders',
 }));
 
@@ -98,6 +118,24 @@ describe('OrdersPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Riwayat')).toBeInTheDocument();
+    });
+  });
+
+  // P1-GAP-19: Terima Barang button
+  it('renders Terima Barang button', async () => {
+    render(<OrdersPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('terima-barang-btn')).toBeInTheDocument();
+      expect(screen.getByText('Terima Barang')).toBeInTheDocument();
+    });
+  });
+
+  it('renders Purchase Orders tab', async () => {
+    render(<OrdersPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Purchase Orders')).toBeInTheDocument();
     });
   });
 });

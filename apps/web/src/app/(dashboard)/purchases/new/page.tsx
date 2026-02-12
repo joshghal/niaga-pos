@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { toast } from 'sonner';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { PurchaseType } from '@kompres/shared';
 import { usePurchaseStore } from '@/hooks/use-purchase-store';
 import { useAuthStore } from '@/hooks/use-auth';
@@ -14,6 +14,7 @@ import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 
 function formatNumber(n: number): string {
@@ -22,6 +23,8 @@ function formatNumber(n: number): string {
 
 export default function NewPurchasePage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const addItem = usePurchaseStore((s) => s.addItem);
   const items = usePurchaseStore((s) => s.items);
   const removeItem = usePurchaseStore((s) => s.removeItem);
   const supplierId = usePurchaseStore((s) => s.supplierId);
@@ -45,6 +48,9 @@ export default function NewPurchasePage() {
   const accessToken = useAuthStore((s) => s.accessToken);
 
   const [saving, setSaving] = useState(false);
+  const [createKasEntry, setCreateKasEntry] = useState(false);
+  const [isValidation, setIsValidation] = useState(false);
+  const [taxInvoiceNo, setTaxInvoiceNo] = useState('');
 
   useHotkeys({
     f1: () => {
@@ -66,6 +72,33 @@ export default function NewPurchasePage() {
     },
     escape: () => router.back(),
   });
+
+  // Pre-fill from PO conversion (orders page "Terima Barang")
+  useEffect(() => {
+    const fromOrder = searchParams.get('fromOrder');
+    const fromSupplierId = searchParams.get('supplierId');
+    if (fromOrder) {
+      try {
+        const orderItems = JSON.parse(fromOrder) as Array<{
+          productId: string; code: string; name: string; unit: string; qty: number; purchasePrice: number;
+        }>;
+        orderItems.forEach((oi) => {
+          addItem({
+            productId: oi.productId,
+            code: oi.code,
+            name: oi.name,
+            unit: oi.unit,
+            purchasePrice: oi.purchasePrice,
+            qty: oi.qty,
+          });
+        });
+      } catch { /* ignore parse errors */ }
+    }
+    if (fromSupplierId) {
+      setSupplierId(fromSupplierId);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fetchSuppliers = useCallback(async (search: string) => {
     try {
@@ -89,6 +122,15 @@ export default function NewPurchasePage() {
       return;
     }
 
+    // Auto-set dueDate to today + 30 days if kredit and not set
+    let effectiveDueDate = dueDate;
+    if (purchaseType === PurchaseType.KREDIT && !dueDate) {
+      const defaultDueDate = new Date();
+      defaultDueDate.setDate(defaultDueDate.getDate() + 30);
+      effectiveDueDate = defaultDueDate.toISOString().slice(0, 10);
+      setDueDate(effectiveDueDate);
+    }
+
     setSaving(true);
     try {
       const result = await purchasesService.createPurchase(
@@ -97,9 +139,12 @@ export default function NewPurchasePage() {
           purchaseType,
           taxRate,
           downPayment: purchaseType === PurchaseType.KREDIT ? downPayment : undefined,
-          dueDate: purchaseType === PurchaseType.KREDIT ? dueDate : undefined,
+          dueDate: purchaseType === PurchaseType.KREDIT ? effectiveDueDate : undefined,
           invoiceNumber: invoiceNumber || undefined,
           purchaseDate,
+          createKasEntry: createKasEntry || undefined,
+          isValidation: isValidation || undefined,
+          taxInvoiceNo: taxInvoiceNo || undefined,
           details: items.map((i) => ({
             productId: i.productId,
             quantity: i.qty,
@@ -214,18 +259,53 @@ export default function NewPurchasePage() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 justify-end">
-          <Button
-            onClick={handleSave}
-            disabled={saving}
-            className="min-w-[120px]"
-            aria-label="Simpan"
-          >
-            {saving ? 'Menyimpan...' : <><kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F4</kbd>Simpan</>}
-          </Button>
-          <Button variant="outline" onClick={clear} aria-label="Batal">
-            <kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F6</kbd>Batal
-          </Button>
+        <div className="flex flex-col gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="create-kas"
+                checked={createKasEntry}
+                onCheckedChange={(checked) => setCreateKasEntry(!!checked)}
+              />
+              <Label htmlFor="create-kas" className="cursor-pointer text-sm">
+                Potong Kas
+              </Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="is-validation"
+                checked={isValidation}
+                onCheckedChange={(checked) => setIsValidation(!!checked)}
+              />
+              <Label htmlFor="is-validation" className="cursor-pointer text-sm">
+                Validasi
+              </Label>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="tax-invoice" className="text-sm">No. Faktur Pajak</Label>
+              <Input
+                id="tax-invoice"
+                placeholder="No. Faktur Pajak (opsional)"
+                value={taxInvoiceNo}
+                onChange={(e) => setTaxInvoiceNo(e.target.value)}
+                className="max-w-[200px]"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 justify-end">
+            <Button
+              onClick={handleSave}
+              disabled={saving}
+              className="min-w-[120px]"
+              aria-label="Simpan"
+            >
+              {saving ? 'Menyimpan...' : <><kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F4</kbd>Simpan</>}
+            </Button>
+            <Button variant="outline" onClick={clear} aria-label="Batal">
+              <kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F6</kbd>Batal
+            </Button>
+          </div>
         </div>
       </div>
     </div>

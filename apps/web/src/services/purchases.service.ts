@@ -9,6 +9,9 @@ export interface CreatePurchaseDto {
   purchaseDate: string;
   invoiceNumber?: string;
   dueDate?: string;
+  createKasEntry?: boolean;
+  isValidation?: boolean;
+  taxInvoiceNo?: string;
   details: Array<{
     productId: string;
     quantity: number;
@@ -30,6 +33,11 @@ export const purchasesService = {
 
   async getPurchase(id: string, token: string) {
     return apiClient.get<any>(`/purchases/${id}`, { token });
+  },
+
+  async listPurchases(params?: Record<string, string>, token?: string) {
+    const qs = new URLSearchParams(params);
+    return apiClient.get<{ data: any[]; meta: any }>(`/purchases?${qs.toString()}`, { token });
   },
 
   async updatePurchase(id: string, dto: Partial<CreatePurchaseDto>, token: string) {

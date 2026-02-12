@@ -208,6 +208,43 @@ describe('usePosStore', () => {
     });
   });
 
+  describe('headerDiscount', () => {
+    it('should apply header discount to grand total', () => {
+      usePosStore.getState().addItem({
+        productId: 'p1', code: 'P1', name: 'Product 1',
+        unit: 'pcs', sellPrice: 10000, costPrice: 5000, stockActual: 100,
+      });
+      usePosStore.getState().setHeaderDiscount(10);
+      // subtotal = 10000, discount 10% = 9000, no tax
+      expect(usePosStore.getState().getGrandTotal()).toBe(9000);
+    });
+
+    it('should apply header discount before tax', () => {
+      usePosStore.getState().addItem({
+        productId: 'p1', code: 'P1', name: 'Product 1',
+        unit: 'pcs', sellPrice: 100000, costPrice: 50000, stockActual: 100,
+      });
+      usePosStore.getState().setTaxRate(10);
+      usePosStore.getState().setHeaderDiscount(20);
+      // subtotal = 100000, discount 20% = 80000, tax 10% of 80000 = 8000
+      expect(usePosStore.getState().getTaxTotal()).toBe(8000);
+      expect(usePosStore.getState().getGrandTotal()).toBe(88000);
+    });
+
+    it('should clamp header discount to 0-100', () => {
+      usePosStore.getState().setHeaderDiscount(150);
+      expect(usePosStore.getState().headerDiscount).toBe(100);
+      usePosStore.getState().setHeaderDiscount(-10);
+      expect(usePosStore.getState().headerDiscount).toBe(0);
+    });
+
+    it('should reset header discount on clear', () => {
+      usePosStore.getState().setHeaderDiscount(15);
+      usePosStore.getState().clear();
+      expect(usePosStore.getState().headerDiscount).toBe(0);
+    });
+  });
+
   describe('koreksi sale tracking', () => {
     it('stores and clears koreksiSaleId', () => {
       const store = usePosStore.getState();

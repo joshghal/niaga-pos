@@ -8,6 +8,7 @@ import {
   ValidateNested,
   ValidateIf,
   Min,
+  Max,
   MaxLength,
   IsDateString,
   IsBoolean,
@@ -37,11 +38,16 @@ export class SaleItemDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(11)
   taxPct?: number;
 
   @IsOptional()
   @IsBoolean()
   isPromo?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  ignoreMinPrice?: boolean;
 }
 
 export class CreateSaleDto {
@@ -102,12 +108,21 @@ export class CreateSaleDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(50)
+  @MaxLength(200)
   notes?: string;
 
   @IsOptional()
   @IsBoolean()
   consolidateAr?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  useDeposit?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  operatorCommission?: number; // DEV-009: Operator commission amount
 
   @IsArray({ message: 'Detail penjualan harus berupa array' })
   @ValidateNested({ each: true })

@@ -6,9 +6,9 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
 import { ColumnDef } from '@tanstack/react-table';
-import { Trash2, Plus } from 'lucide-react';
+import { Trash2, Plus, Lock } from 'lucide-react';
 import { useAuthStore } from '@/hooks/use-auth';
-import { productsService, Product, ProductAlias } from '@/services/products.service';
+import { productsService, Product, ProductAlias, ProductPrice } from '@/services/products.service';
 import { categoriesService, Category } from '@/services/categories.service';
 import { suppliersService, Supplier } from '@/services/suppliers.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
@@ -40,6 +40,13 @@ const productSchema = z.object({
   defaultSupplierId: z.string().optional(),
   isService: z.boolean().optional(),
   isActive: z.boolean().optional(),
+  isPriceLocked: z.boolean().optional(),
+  commissionPct: z.string().optional(),
+  imageUrl: z.string().optional(),
+  packaging1Name: z.string().optional(),
+  packaging1Qty: z.string().optional(),
+  packaging2Name: z.string().optional(),
+  packaging2Qty: z.string().optional(),
 });
 
 type ProductFormData = z.infer<typeof productSchema>;
@@ -57,6 +64,9 @@ export default function ProductsPage() {
   const [aliases, setAliases] = useState<ProductAlias[]>([]);
   const [newAlias, setNewAlias] = useState('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [filterCategoryId, setFilterCategoryId] = useState<number | undefined>(undefined);
+  const [fifoBatches, setFifoBatches] = useState<any[]>([]);
+  const [prices, setPrices] = useState<ProductPrice[]>([]);
 
   const {
     register,
@@ -78,18 +88,19 @@ export default function ProductsPage() {
   const defaultSupplierId = watch('defaultSupplierId');
   const isActive = watch('isActive');
   const isService = watch('isService');
+  const isPriceLocked = watch('isPriceLocked');
 
   useEffect(() => {
     loadProducts();
     loadCategories();
     loadSuppliers();
-  }, [pagination.page, searchValue]);
+  }, [pagination.page, searchValue, filterCategoryId]);
 
   const loadProducts = async () => {
     try {
       setLoading(true);
       const result = await productsService.getProducts(
-        { page: pagination.page, limit: pagination.limit, search: searchValue },
+        { page: pagination.page, limit: pagination.limit, search: searchValue, categoryId: filterCategoryId },
         accessToken || undefined,
       );
       setProducts(result.data);
@@ -124,8 +135,19 @@ export default function ProductsPage() {
       const product = await productsService.getProduct(productId, accessToken || undefined);
       // Backend includes aliases in product response
       setAliases((product as any).aliases || []);
+      setPrices((product as any).prices || []);
     } catch (error) {
       setAliases([]);
+      setPrices([]);
+    }
+  };
+
+  const loadFifoBatches = async (productId: string) => {
+    try {
+      const batches = await productsService.getFifoBatches(productId, accessToken || undefined);
+      setFifoBatches(batches);
+    } catch (error) {
+      setFifoBatches([]);
     }
   };
 
@@ -133,6 +155,8 @@ export default function ProductsPage() {
     setMode('add');
     setSelectedProduct(null);
     setAliases([]);
+    setFifoBatches([]);
+    setPrices([]);
     reset({
       code: '',
       barcode: '',
@@ -149,6 +173,7 @@ export default function ProductsPage() {
       taxRate: 0,
       isActive: true,
       isService: false,
+      isPriceLocked: false,
     });
   };
 
@@ -173,8 +198,10 @@ export default function ProductsPage() {
       defaultSupplierId: selectedProduct.defaultSupplierId,
       isActive: selectedProduct.isActive ?? true,
       isService: selectedProduct.isService ?? false,
+      isPriceLocked: selectedProduct.isPriceLocked ?? false,
     });
     loadAliases(selectedProduct.id);
+    loadFifoBatches(selectedProduct.id);
   };
 
   const handleSave = async (data: ProductFormData) => {
@@ -239,8 +266,10 @@ export default function ProductsPage() {
         defaultSupplierId: product.defaultSupplierId,
         isActive: product.isActive ?? true,
         isService: product.isService ?? false,
+        isPriceLocked: product.isPriceLocked ?? false,
       });
       loadAliases(product.id);
+      loadFifoBatches(product.id);
     }
   };
 
@@ -294,7 +323,22 @@ export default function ProductsPage() {
     {
       accessorKey: 'sellPrice1',
       header: 'Harga Jual 1',
-      cell: ({ row }) => Number(row.original.sellPrice1).toLocaleString('id-ID'),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-1">
+          <span>{Number(row.original.sellPrice1).toLocaleString('id-ID')}</span>
+          {row.original.isPriceLocked && <Lock className="h-3 w-3 text-muted-foreground" />}
+        </div>
+      ),
+    },
+    {
+      id: 'margin',
+      header: 'Margin',
+      cell: ({ row }) => {
+        const cost = Number(row.original.costPrice);
+        const sell = Number(row.original.sellPrice1);
+        if (cost <= 0) return '-';
+        return ((sell - cost) / cost * 100).toFixed(1) + '%';
+      },
     },
     {
       accessorKey: 'stockActual',
@@ -328,6 +372,30 @@ export default function ProductsPage() {
         canDelete={!!selectedProduct}
       />
 
+      {/* Category Filter */}
+      <div className="flex items-center gap-2">
+        <Label>Filter Kategori:</Label>
+        <Select
+          value={filterCategoryId?.toString() ?? 'all'}
+          onValueChange={(val) => {
+            setFilterCategoryId(val === 'all' ? undefined : parseInt(val));
+            setPagination((prev) => ({ ...prev, page: 1 }));
+          }}
+        >
+          <SelectTrigger className="w-[200px]" data-testid="category-filter">
+            <SelectValue placeholder="Semua Kategori" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Semua Kategori</SelectItem>
+            {categories.map((cat) => (
+              <SelectItem key={cat.id} value={cat.id.toString()}>
+                {cat.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       {/* Data Grid */}
       <div className="flex-1 overflow-hidden">
         <DataTable
@@ -352,8 +420,15 @@ export default function ProductsPage() {
         <Tabs defaultValue="detail" className="w-full">
           <TabsList>
             <TabsTrigger value="detail">Detail Barang</TabsTrigger>
+            <TabsTrigger value="packaging">Kemasan</TabsTrigger>
             <TabsTrigger value="aliases" disabled={!selectedProduct}>
               Alias ({aliases.length})
+            </TabsTrigger>
+            <TabsTrigger value="breakpoints" disabled={!selectedProduct}>
+              Harga Breakpoint
+            </TabsTrigger>
+            <TabsTrigger value="fifo" disabled={!selectedProduct}>
+              Batch FIFO
             </TabsTrigger>
           </TabsList>
 
@@ -505,6 +580,17 @@ export default function ProductsPage() {
               </div>
 
               {/* Row 5 */}
+              <div className="space-y-1">
+                <Label htmlFor="commissionPct">Komisi (%)</Label>
+                <Input id="commissionPct" {...register('commissionPct')} disabled={mode === 'view'} />
+              </div>
+
+              <div className="col-span-3 space-y-1">
+                <Label htmlFor="imageUrl">URL Gambar</Label>
+                <Input id="imageUrl" {...register('imageUrl')} disabled={mode === 'view'} placeholder="https://..." />
+              </div>
+
+              {/* Row 6 */}
               <div className="flex items-center space-x-2">
                 <Checkbox id="isService" checked={isService} onCheckedChange={(checked) => setValue('isService', !!checked)} disabled={mode === 'view'} />
                 <Label htmlFor="isService" className="cursor-pointer">
@@ -518,6 +604,70 @@ export default function ProductsPage() {
                   Aktif
                 </Label>
               </div>
+
+              <div className="flex items-center space-x-2">
+                <Checkbox id="isPriceLocked" checked={isPriceLocked} onCheckedChange={(checked) => setValue('isPriceLocked', !!checked)} disabled={mode === 'view'} />
+                <Label htmlFor="isPriceLocked" className="cursor-pointer">
+                  Kunci Harga
+                </Label>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="packaging" className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              {/* Packaging Level 1 */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-sm">Kemasan Level 1</h3>
+                <div className="space-y-1">
+                  <Label htmlFor="packaging1Name">Satuan 1</Label>
+                  <Input
+                    id="packaging1Name"
+                    {...register('packaging1Name')}
+                    disabled={mode === 'view'}
+                    placeholder="Contoh: Box"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="packaging1Qty">Isi 1 (Konversi)</Label>
+                  <Input
+                    id="packaging1Qty"
+                    {...register('packaging1Qty')}
+                    disabled={mode === 'view'}
+                    placeholder="Contoh: 12"
+                  />
+                </div>
+              </div>
+
+              {/* Packaging Level 2 */}
+              <div className="space-y-2">
+                <h3 className="font-semibold text-sm">Kemasan Level 2</h3>
+                <div className="space-y-1">
+                  <Label htmlFor="packaging2Name">Satuan 2</Label>
+                  <Input
+                    id="packaging2Name"
+                    {...register('packaging2Name')}
+                    disabled={mode === 'view'}
+                    placeholder="Contoh: Karton"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="packaging2Qty">Isi 2 (Konversi)</Label>
+                  <Input
+                    id="packaging2Qty"
+                    {...register('packaging2Qty')}
+                    disabled={mode === 'view'}
+                    placeholder="Contoh: 144"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="font-semibold text-sm">Harga Breakpoint (Informasi)</h3>
+              <p className="text-xs text-muted-foreground">
+                Harga breakpoint dikelola di backend melalui minQuantity per produk
+              </p>
             </div>
           </TabsContent>
 
@@ -558,6 +708,58 @@ export default function ProductsPage() {
                 ))
               )}
             </div>
+          </TabsContent>
+
+          <TabsContent value="breakpoints" className="space-y-3">
+            {prices.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Belum ada harga breakpoint</p>
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 text-left">Level</th>
+                    <th className="py-2 text-left">Qty Minimum</th>
+                    <th className="py-2 text-left">Harga Jual</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prices.map((p, idx) => (
+                    <tr key={idx} className="border-b">
+                      <td className="py-2">{p.priceType}</td>
+                      <td className="py-2">{p.minQuantity}</td>
+                      <td className="py-2">{Number(p.sellPrice).toLocaleString('id-ID')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </TabsContent>
+
+          <TabsContent value="fifo" className="space-y-3">
+            {fifoBatches.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Belum ada batch FIFO aktif</p>
+            ) : (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 text-left">Tgl Pembelian</th>
+                    <th className="py-2 text-left">No Faktur</th>
+                    <th className="py-2 text-left">Sisa</th>
+                    <th className="py-2 text-left">Harga Beli</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fifoBatches.map((b: any, idx: number) => (
+                    <tr key={idx} className="border-b">
+                      <td className="py-2">{b.purchaseDate ? new Date(b.purchaseDate).toLocaleDateString('id-ID') : '-'}</td>
+                      <td className="py-2 font-mono text-xs">{b.invoice || b.purchaseHeader?.invoiceNumber || '-'}</td>
+                      <td className="py-2">{b.remaining}</td>
+                      <td className="py-2">{Number(b.costPrice).toLocaleString('id-ID')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </TabsContent>
         </Tabs>
       </Card>

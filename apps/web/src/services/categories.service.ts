@@ -5,6 +5,8 @@ export interface Category {
   id: number;
   name: string;
   description?: string;
+  parentId?: number | null;
+  parent?: { id: number; name: string } | null;
   _count?: { products?: number; customers?: number };
 }
 

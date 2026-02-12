@@ -126,23 +126,90 @@ export class SuppliersService {
   }
 
   /**
+   * P1-GAP-13: Get paginated purchase history for a supplier.
+   */
+  async findPurchaseHistory(
+    id: string,
+    params: { page: number; limit: number },
+  ): Promise<PaginatedResult<any>> {
+    // Verify supplier exists
+    const supplier = await this.prisma.supplier.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!supplier) {
+      throw new NotFoundException('Supplier tidak ditemukan');
+    }
+
+    const page = params.page || 1;
+    const limit = params.limit || 20;
+    const skip = (page - 1) * limit;
+
+    const [data, total] = await Promise.all([
+      this.prisma.purchaseHeader.findMany({
+        where: { supplierId: id },
+        orderBy: { purchaseDate: 'desc' },
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          invoiceNumber: true,
+          purchaseDate: true,
+          purchaseType: true,
+          total: true,
+          settlement: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.purchaseHeader.count({
+        where: { supplierId: id },
+      }),
+    ]);
+
+    return {
+      data,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  /**
    * Create a new supplier.
    */
+  /**
+   * Auto-generate a supplier code if not provided.
+   */
+  private async generateSupplierCode(): Promise<string> {
+    const count = await this.prisma.supplier.count();
+    const seq = String(count + 1).padStart(6, '0');
+    return `SUP-${seq}`;
+  }
+
   async create(dto: CreateSupplierDto): Promise<any> {
+    // Auto-generate code if not provided
+    if (!dto.code) {
+      dto.code = await this.generateSupplierCode();
+    }
+
     // Check if code already exists
     const existingSupplier = await this.prisma.supplier.findUnique({
-      where: { code: dto.code },
+      where: { code: dto.code! },
     });
 
     if (existingSupplier) {
       throw new ConflictException(
-        `Kode supplier "${dto.code}" sudah digunakan`,
+        `Kode supplier "${dto.code!}" sudah digunakan`,
       );
     }
 
     const supplier = await this.prisma.supplier.create({
       data: {
-        code: dto.code,
+        code: dto.code!, // guaranteed by auto-gen above
         name: dto.name,
         address: dto.address,
         phone: dto.phone,

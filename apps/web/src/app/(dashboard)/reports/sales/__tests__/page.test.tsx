@@ -107,6 +107,13 @@ describe('SalesReportPage', () => {
     printSpy.mockRestore();
   });
 
+  // P2-GAP-15: CSV export button
+  it('renders Export button', () => {
+    render(<SalesReportPage />);
+    expect(screen.getByTestId('export-csv-btn')).toBeInTheDocument();
+    expect(screen.getByText('Export')).toBeInTheDocument();
+  });
+
   it('fetches daily summary when Ringkasan Harian selected', async () => {
     (reportsService.salesDailySummary as jest.Mock).mockResolvedValue([]);
 

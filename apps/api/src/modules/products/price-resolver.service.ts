@@ -58,6 +58,85 @@ export class PriceResolverService {
   }
 
   /**
+   * Auto-apply promotions: find the best active promotion for a product
+   * (by product ID or category) and return adjusted price / free items.
+   */
+  async applyPromotions(
+    tx: any,
+    productId: string,
+    categoryId: number | null,
+    quantity: number,
+    currentPrice: Decimal,
+    saleDate: Date,
+  ): Promise<{
+    adjustedPrice: Decimal;
+    promoApplied: boolean;
+    promotionId: string | null;
+    freeItems: Array<{ productId: string; quantity: number }>;
+  }> {
+    const orConditions: any[] = [{ productId }];
+    if (categoryId) {
+      orConditions.push({ categoryId });
+    }
+
+    const promos = await tx.promotion.findMany({
+      where: {
+        isActive: true,
+        startDate: { lte: saleDate },
+        endDate: { gte: saleDate },
+        OR: orConditions,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (promos.length === 0) {
+      return {
+        adjustedPrice: currentPrice,
+        promoApplied: false,
+        promotionId: null,
+        freeItems: [],
+      };
+    }
+
+    // Best match: product-level promo takes priority over category-level
+    const promo =
+      promos.find((p: any) => p.productId === productId) || promos[0];
+    const freeItems: Array<{ productId: string; quantity: number }> = [];
+    let adjustedPrice = currentPrice;
+
+    switch (promo.promoType) {
+      case 'percentage_discount': {
+        const pct = new Decimal(promo.discountPct);
+        adjustedPrice = currentPrice.mul(
+          new Decimal(1).minus(pct.div(100)),
+        );
+        break;
+      }
+      case 'fixed_price': {
+        adjustedPrice = new Decimal(promo.fixedPrice);
+        break;
+      }
+      case 'buy_x_get_y': {
+        if (quantity >= Number(promo.buyQty) && Number(promo.buyQty) > 0) {
+          const sets = Math.floor(quantity / Number(promo.buyQty));
+          const freeQuantity = sets * Number(promo.getQty);
+          if (freeQuantity > 0) {
+            freeItems.push({ productId, quantity: freeQuantity });
+          }
+        }
+        break;
+      }
+    }
+
+    return {
+      adjustedPrice,
+      promoApplied: true,
+      promotionId: promo.id,
+      freeItems,
+    };
+  }
+
+  /**
    * VB6: QtyGrp() in FrmPenjualan.frm line 6125
    * For group pricing: accumulate qty across all items in same productGroup,
    * then re-resolve price for each item using total group qty.

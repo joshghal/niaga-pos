@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useIdleTimer } from '@/hooks/use-idle-timer';
+import { useIdleLock } from '@/hooks/use-idle-lock';
 import { authService } from '@/services/auth.service';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
@@ -33,6 +34,9 @@ export default function DashboardLayout({
     timeout: IDLE_TIMEOUT,
     onIdle: () => setLocked(true),
   });
+
+  // P1-21: Idle session lock with configurable timeout (15 minutes default)
+  useIdleLock(15);
 
   const handleUnlock = async (password: string) => {
     setLockError(undefined);

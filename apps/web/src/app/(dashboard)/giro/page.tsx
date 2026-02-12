@@ -29,6 +29,8 @@ export default function GiroPage() {
   const [bounceReason, setBounceReason] = useState('');
   const [bounceDialogOpen, setBounceDialogOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
@@ -111,6 +113,14 @@ export default function GiroPage() {
     return `Rp ${Number(val).toLocaleString('id-ID')}`;
   };
 
+  const filteredGiros = giros.filter((giro) => {
+    if (!dateFrom && !dateTo) return true;
+    const dueDate = giro.dueDate.slice(0, 10);
+    if (dateFrom && dueDate < dateFrom) return false;
+    if (dateTo && dueDate > dateTo) return false;
+    return true;
+  });
+
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'cair':
@@ -125,6 +135,26 @@ export default function GiroPage() {
   return (
     <div className="flex h-full flex-col gap-4 p-4">
       <h1 className="text-xl font-bold">Manajemen Giro</h1>
+
+      {/* Date Range Filter */}
+      <div className="flex items-center gap-2">
+        <Label>Jatuh Tempo Dari:</Label>
+        <Input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+          className="w-[170px]"
+          data-testid="giro-date-from"
+        />
+        <Label>Sampai:</Label>
+        <Input
+          type="date"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+          className="w-[170px]"
+          data-testid="giro-date-to"
+        />
+      </div>
 
       {/* Tabs */}
       <Tabs value={giroType} onValueChange={(v) => setGiroType(v as GiroType)}>
@@ -143,7 +173,7 @@ export default function GiroPage() {
             </Button>
           </div>
           <GiroTable
-            giros={giros}
+            giros={filteredGiros}
             loading={loading}
             onClear={handleClear}
             onBounce={openBounceDialog}
@@ -163,7 +193,7 @@ export default function GiroPage() {
             </Button>
           </div>
           <GiroTable
-            giros={giros}
+            giros={filteredGiros}
             loading={loading}
             onClear={handleClear}
             onBounce={openBounceDialog}

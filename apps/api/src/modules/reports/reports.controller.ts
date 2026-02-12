@@ -40,6 +40,9 @@ export class ReportsController {
     @Query() dto: ReportFilterDto,
     @CurrentUser('role') role: UserRole,
   ) {
+    if (dto.detail === 'true') {
+      return this.reportsService.salesBySalesmanDetailed(dto, this.isAdmin(role));
+    }
     return this.reportsService.salesBySalesman(dto, this.isAdmin(role));
   }
 
@@ -127,6 +130,70 @@ export class ReportsController {
   @Get('inventory/adjustments')
   async inventoryAdjustments(@Query() dto: ReportFilterDto) {
     return this.reportsService.inventoryAdjustments(dto);
+  }
+
+  // ── Aging Reports ────────────────────────────────────────────────
+
+  @Roles(UserRole.super_admin, UserRole.admin)
+  @Get('ar-aging')
+  async arAging() {
+    return this.reportsService.arAging();
+  }
+
+  @Roles(UserRole.super_admin, UserRole.admin)
+  @Get('ap-aging')
+  async apAging() {
+    return this.reportsService.apAging();
+  }
+
+  @Get('stock-card')
+  async stockCard(
+    @Query('productId') productId: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    return this.reportsService.stockCard(productId, startDate, endDate);
+  }
+
+  // ── Tax Reports ──────────────────────────────────────────────────
+
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Get('tax/pkp')
+  async taxPkp(@Query() dto: ReportFilterDto) {
+    return this.reportsService.taxPkp(dto);
+  }
+
+  // ── Customer x Product Cross Report ─────────────────────────────
+
+  @Get('sales/customer-product')
+  async salesCustomerProduct(@Query() dto: ReportFilterDto) {
+    return this.reportsService.salesCustomerProduct(dto);
+  }
+
+  // ── Transfer Reports ────────────────────────────────────────────
+
+  @Get('inventory/transfers')
+  async inventoryTransfers(@Query() dto: ReportFilterDto) {
+    return this.reportsService.inventoryTransfers(dto);
+  }
+
+  // ── Annual P&L ─────────────────────────────────────────────────
+
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Get('finance/profit-loss-annual')
+  async financeProfitLossAnnual(@Query() dto: ReportFilterDto) {
+    const year = dto.year ?? new Date().getFullYear();
+    return this.reportsService.financeProfitLossAnnual(year);
+  }
+
+  // ── Voided Invoices Report ────────────────────────────────────────
+
+  @Get('voided-invoices')
+  async voidedInvoices(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.reportsService.voidedInvoices(from, to);
   }
 
   // ── Helper ───────────────────────────────────────────────────────

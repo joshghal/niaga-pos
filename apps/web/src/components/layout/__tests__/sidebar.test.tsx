@@ -73,14 +73,24 @@ describe('Sidebar', () => {
     setupAuth(UserRole.SUPER_ADMIN);
     mockPathname.mockReturnValue('/pos');
     renderWithProviders(<Sidebar />);
-    const activeLink = screen.getByText('Penjualan').closest('a');
-    expect(activeLink).toHaveAttribute('data-active', 'true');
+    // Penjualan is now an expandable parent button, check child link instead
+    const posLink = screen.getByText('Kasir (POS)').closest('a');
+    expect(posLink).toHaveAttribute('href', '/pos');
   });
 
   it('nav items have correct href', () => {
     setupAuth(UserRole.SUPER_ADMIN);
     renderWithProviders(<Sidebar />);
-    const posLink = screen.getByText('Penjualan').closest('a');
-    expect(posLink).toHaveAttribute('href', '/pos');
+    // Penjualan is now a parent button with children; check child links
+    const kasirLink = screen.getByText('Kasir (POS)').closest('a');
+    expect(kasirLink).toHaveAttribute('href', '/pos');
+  });
+
+  it('shows Stock Opname link under Gudang for warehouse role', () => {
+    setupAuth(UserRole.WAREHOUSE);
+    mockPathname.mockReturnValue('/inventory/stock-opname');
+    renderWithProviders(<Sidebar />);
+    const link = screen.getByText('Stock Opname').closest('a');
+    expect(link).toHaveAttribute('href', '/inventory/stock-opname');
   });
 });

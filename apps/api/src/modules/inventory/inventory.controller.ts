@@ -4,6 +4,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -12,6 +14,7 @@ import { InventoryService } from './inventory.service';
 import { CreateStockAdjustmentDto } from './dto/create-stock-adjustment.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateTransferTypeDto } from './dto/create-transfer-type.dto';
+import { CreateStockOpnameDto } from './dto/create-stock-opname.dto';
 import {
   QueryStockAdjustmentDto,
   QueryTransferDto,
@@ -19,6 +22,7 @@ import {
 } from './dto/query-inventory.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { ParseUuidPipe } from '../../common/pipes/parse-uuid.pipe';
 
 @Controller('inventory')
 export class InventoryController {
@@ -109,5 +113,35 @@ export class InventoryController {
   async createTransferType(@Body() dto: CreateTransferTypeDto) {
     const data = await this.inventoryService.createTransferType(dto);
     return { message: 'Tipe transfer berhasil dibuat', data };
+  }
+
+  // ------------------------------------------------------------------
+  // POST /api/inventory/stock-opname — batch stock opname
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Post('stock-opname')
+  @HttpCode(HttpStatus.CREATED)
+  async stockOpname(
+    @Body() dto: CreateStockOpnameDto,
+    @CurrentUser('fullName') operator: string,
+  ) {
+    const result = await this.inventoryService.stockOpname(dto, operator);
+    return {
+      message: 'Stock opname berhasil diproses',
+      data: result,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // PATCH /api/inventory/transfers/:id/confirm — confirm transfer receipt
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin, UserRole.warehouse)
+  @Patch('transfers/:id/confirm')
+  async confirmTransfer(@Param('id', ParseUuidPipe) id: string) {
+    const result = await this.inventoryService.confirmTransfer(id);
+    return {
+      message: 'Transfer berhasil dikonfirmasi',
+      data: result,
+    };
   }
 }

@@ -10,6 +10,7 @@ import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +19,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 
 export default function ReceivablesPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -28,7 +30,16 @@ export default function ReceivablesPage() {
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [paymentNotes, setPaymentNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('tunai');
+  const [bankName, setBankName] = useState('');
+  const [giroNumber, setGiroNumber] = useState('');
+  const [giroDueDate, setGiroDueDate] = useState('');
   const [saving, setSaving] = useState(false);
+  const [multiPayOpen, setMultiPayOpen] = useState(false);
+  const [multiAllocations, setMultiAllocations] = useState<Record<string, number>>({});
+  const [multiPaymentDate, setMultiPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [multiPaymentMethod, setMultiPaymentMethod] = useState('tunai');
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
 
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
@@ -72,12 +83,20 @@ export default function ReceivablesPage() {
     setPaymentAmount(Number(invoice.remaining).toFixed(0));
     setPaymentDate(new Date().toISOString().slice(0, 10));
     setPaymentNotes('');
+    setPaymentMethod('tunai');
+    setBankName('');
+    setGiroNumber('');
+    setGiroDueDate('');
   };
 
   const closePaymentDialog = () => {
     setSelectedInvoice(null);
     setPaymentAmount('');
     setPaymentNotes('');
+    setPaymentMethod('tunai');
+    setBankName('');
+    setGiroNumber('');
+    setGiroDueDate('');
   };
 
   const handlePayment = async () => {
@@ -99,6 +118,10 @@ export default function ReceivablesPage() {
           paymentDate,
           amount,
           notes: paymentNotes || undefined,
+          paymentMethod: paymentMethod || undefined,
+          bankName: paymentMethod === 'transfer' ? bankName : undefined,
+          giroNumber: paymentMethod === 'giro' ? giroNumber : undefined,
+          giroDueDate: paymentMethod === 'giro' ? giroDueDate : undefined,
         },
         accessToken
       );
@@ -114,6 +137,74 @@ export default function ReceivablesPage() {
 
   const formatCurrency = (val: string | number) => {
     return `Rp ${Number(val).toLocaleString('id-ID')}`;
+  };
+
+  const handleMultiPay = async () => {
+    if (!accessToken) return;
+    const allocations = Object.entries(multiAllocations)
+      .filter(([, amount]) => amount > 0)
+      .map(([saleHeaderId, amount]) => ({ saleHeaderId, amount }));
+    if (allocations.length === 0) {
+      toast.error('Pilih minimal 1 faktur');
+      return;
+    }
+    setSaving(true);
+    try {
+      await paymentsService.payReceivableMulti(
+        { paymentDate: multiPaymentDate, paymentMethod: multiPaymentMethod, allocations },
+        accessToken,
+      );
+      toast.success('Pembayaran multi-faktur berhasil');
+      setMultiPayOpen(false);
+      setMultiAllocations({});
+      loadInvoices();
+    } catch {
+      toast.error('Gagal memproses pembayaran multi');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleBatchSettle = async () => {
+    if (!customerId || !accessToken) {
+      toast.error('Pilih pelanggan terlebih dahulu');
+      return;
+    }
+    setSaving(true);
+    try {
+      await paymentsService.batchSettleReceivables(
+        { customerId, paymentDate: new Date().toISOString().slice(0, 10) },
+        accessToken,
+      );
+      toast.success('Semua piutang pelanggan dilunaskan');
+      setBatchConfirmOpen(false);
+      loadInvoices();
+    } catch {
+      toast.error('Gagal melunaskan semua piutang');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openMultiPay = () => {
+    const allocs: Record<string, number> = {};
+    invoices.forEach((inv) => { allocs[inv.id] = 0; });
+    setMultiAllocations(allocs);
+    setMultiPayOpen(true);
+  };
+
+  const autoAllocate = (totalAmount: number) => {
+    const allocs: Record<string, number> = {};
+    let remaining = totalAmount;
+    const sorted = [...invoices].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    for (const inv of sorted) {
+      const invRemaining = Number(inv.remaining);
+      if (remaining <= 0) { allocs[inv.id] = 0; continue; }
+      const allocAmt = Math.min(remaining, invRemaining);
+      allocs[inv.id] = allocAmt;
+      remaining -= allocAmt;
+    }
+    setMultiAllocations(allocs);
   };
 
   const totalOutstanding = invoices.reduce((sum, inv) => sum + Number(inv.remaining), 0);
@@ -141,6 +232,12 @@ export default function ReceivablesPage() {
         </div>
         <Button onClick={loadInvoices} disabled={loading}>
           {loading ? 'Memuat...' : 'Refresh'}
+        </Button>
+        <Button variant="outline" onClick={openMultiPay} disabled={invoices.length === 0}>
+          Bayar Multi
+        </Button>
+        <Button variant="outline" onClick={() => setBatchConfirmOpen(true)} disabled={!customerId}>
+          Lunaskan Semua
         </Button>
       </div>
 
@@ -199,6 +296,95 @@ export default function ReceivablesPage() {
         </div>
       </div>
 
+      {/* Multi-Payment Dialog */}
+      <Dialog open={multiPayOpen} onOpenChange={(open) => !open && setMultiPayOpen(false)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Bayar Multi-Faktur</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <div className="flex-1 space-y-1">
+                <Label>Tanggal Bayar</Label>
+                <Input type="date" value={multiPaymentDate} onChange={(e) => setMultiPaymentDate(e.target.value)} />
+              </div>
+              <div className="flex-1 space-y-1">
+                <Label>Metode</Label>
+                <Select value={multiPaymentMethod} onValueChange={setMultiPaymentMethod}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="tunai">Tunai</SelectItem>
+                    <SelectItem value="transfer">Transfer</SelectItem>
+                    <SelectItem value="credit_card">Kartu Kredit</SelectItem>
+                    <SelectItem value="debit_card">Kartu Debit</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="flex gap-2 items-end">
+              <div className="flex-1 space-y-1">
+                <Label>Alokasi Otomatis (Total)</Label>
+                <Input type="number" placeholder="Jumlah total" id="auto-alloc-input" />
+              </div>
+              <Button size="sm" onClick={() => {
+                const el = document.getElementById('auto-alloc-input') as HTMLInputElement;
+                autoAllocate(Number(el?.value || 0));
+              }}>Alokasi</Button>
+            </div>
+            <div className="max-h-64 overflow-auto rounded border">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 sticky top-0">
+                  <tr>
+                    <th className="p-2 text-left">No Faktur</th>
+                    <th className="p-2 text-right">Sisa</th>
+                    <th className="p-2 text-right">Bayar</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoices.map((inv) => (
+                    <tr key={inv.id} className="border-t">
+                      <td className="p-2 font-mono text-xs">{inv.invoiceNumber}</td>
+                      <td className="p-2 text-right">{formatCurrency(inv.remaining)}</td>
+                      <td className="p-2">
+                        <Input
+                          type="number"
+                          min="0"
+                          max={Number(inv.remaining)}
+                          value={multiAllocations[inv.id] || ''}
+                          onChange={(e) => setMultiAllocations((prev) => ({ ...prev, [inv.id]: Number(e.target.value) }))}
+                          className="h-8 w-28 text-right"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="text-right text-sm font-semibold">
+              Total Bayar: {formatCurrency(Object.values(multiAllocations).reduce((s, v) => s + v, 0))}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMultiPayOpen(false)}>Batal</Button>
+            <Button onClick={handleMultiPay} disabled={saving}>{saving ? 'Memproses...' : 'Bayar'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Batch Settle Dialog */}
+      <Dialog open={batchConfirmOpen} onOpenChange={(open) => !open && setBatchConfirmOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Lunaskan Semua Piutang</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm">Yakin ingin melunaskan semua piutang pelanggan ini? ({invoices.length} faktur, total {formatCurrency(totalOutstanding)})</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBatchConfirmOpen(false)}>Batal</Button>
+            <Button onClick={handleBatchSettle} disabled={saving}>{saving ? 'Memproses...' : 'Lunaskan'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Payment Dialog */}
       <Dialog open={!!selectedInvoice} onOpenChange={(open) => !open && closePaymentDialog()}>
         <DialogContent>
@@ -237,6 +423,52 @@ export default function ReceivablesPage() {
                   onChange={(e) => setPaymentDate(e.target.value)}
                 />
               </div>
+              <div className="space-y-2">
+                <Label>Metode Pembayaran</Label>
+                <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="tunai">Tunai</SelectItem>
+                    <SelectItem value="transfer">Transfer</SelectItem>
+                    <SelectItem value="giro">Giro</SelectItem>
+                    <SelectItem value="deposit">Deposit</SelectItem>
+                    <SelectItem value="credit_card">Kartu Kredit</SelectItem>
+                    <SelectItem value="debit_card">Kartu Debit</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {paymentMethod === 'transfer' && (
+                <div className="space-y-2">
+                  <Label>Nama Bank</Label>
+                  <Input
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="Nama bank"
+                  />
+                </div>
+              )}
+              {paymentMethod === 'giro' && (
+                <>
+                  <div className="space-y-2">
+                    <Label>Nomor Giro</Label>
+                    <Input
+                      value={giroNumber}
+                      onChange={(e) => setGiroNumber(e.target.value)}
+                      placeholder="Nomor giro"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Jatuh Tempo Giro</Label>
+                    <Input
+                      type="date"
+                      value={giroDueDate}
+                      onChange={(e) => setGiroDueDate(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
               <div className="space-y-2">
                 <Label>Jumlah Bayar</Label>
                 <Input

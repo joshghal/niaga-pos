@@ -112,4 +112,27 @@ describe('PurchaseGrid', () => {
 
     expect(usePurchaseStore.getState().items).toHaveLength(0);
   });
+
+  // P2-GAP-10: Last purchase price display
+  it('renders Harga Beli Terakhir column header', () => {
+    renderWithProviders(<PurchaseGrid />);
+    expect(screen.getByText('Harga Beli Terakhir')).toBeInTheDocument();
+  });
+
+  // P2-GAP-11: Auto sell price preview
+  it('renders Preview Harga Jual column header', () => {
+    renderWithProviders(<PurchaseGrid />);
+    expect(screen.getByText('Preview Harga Jual')).toBeInTheDocument();
+  });
+
+  it('shows last purchase price for items', () => {
+    usePurchaseStore.getState().addItem({
+      productId: 'p1', code: 'BRG001', name: 'Produk A', unit: 'PCS',
+      purchasePrice: 8000, lastPurchasePrice: 7500, margin: 25,
+    });
+
+    renderWithProviders(<PurchaseGrid />);
+    // lastPurchasePrice = 7500 should be displayed
+    expect(screen.getByText('7.500')).toBeInTheDocument();
+  });
 });

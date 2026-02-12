@@ -9,6 +9,44 @@ import { Label } from '@/components/ui/label';
 import { useAuthStore } from '@/hooks/use-auth';
 import { DataTable } from './data-table';
 
+function exportToCsv<T>(data: T[], columns: ColumnDef<T, unknown>[], filename: string) {
+  const headers = columns
+    .map((col) => {
+      if (typeof col.header === 'string') return col.header;
+      if ('accessorKey' in col && col.accessorKey) return String(col.accessorKey);
+      if ('id' in col && col.id) return col.id;
+      return '';
+    })
+    .filter(Boolean);
+
+  const accessors = columns
+    .map((col) => {
+      if ('accessorKey' in col && col.accessorKey) return String(col.accessorKey);
+      if ('id' in col && col.id) return col.id;
+      return null;
+    });
+
+  const rows = data.map((row) =>
+    accessors.map((key) => {
+      if (!key) return '';
+      const val = (row as Record<string, unknown>)[key];
+      const str = val == null ? '' : String(val);
+      return str.includes(',') || str.includes('"') || str.includes('\n')
+        ? `"${str.replace(/"/g, '""')}"`
+        : str;
+    }).join(',')
+  );
+
+  const csv = [headers.join(','), ...rows].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${filename}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 interface ReportPageProps<T> {
   title: string;
   columns: ColumnDef<T, unknown>[];
@@ -107,18 +145,23 @@ export function ReportPage<T>({
             Cetak
           </Button>
         )}
-        {onExport && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onExport(data)}
-            disabled={data.length === 0}
-            className="gap-1.5 text-xs"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            if (onExport) {
+              onExport(data);
+            } else {
+              exportToCsv(data, columns, title.replace(/\s+/g, '_'));
+            }
+          }}
+          disabled={data.length === 0}
+          className="gap-1.5 text-xs"
+          data-testid="export-csv-btn"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export
+        </Button>
       </div>
 
       {/* Data Grid */}

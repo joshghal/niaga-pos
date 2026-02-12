@@ -279,6 +279,19 @@ export class PurchasesService {
     operator: string,
   ) {
     const purchaseDate = new Date(dto.purchaseDate);
+
+    // P1-19: Date backdating validation
+    const maxBackdateDays = Number(await this.settingsService.getValue('max_backdate_days', '3650'));
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const minDate = new Date(today);
+    minDate.setDate(minDate.getDate() - maxBackdateDays);
+    if (purchaseDate < minDate) {
+      throw new BadRequestException(
+        `Tanggal pembelian tidak boleh lebih dari ${maxBackdateDays} hari yang lalu`,
+      );
+    }
+
     const purchaseTime = new Date();
     const downPayment = new Decimal(dto.downPayment ?? 0);
     const warnings: string[] = [];
@@ -289,6 +302,18 @@ export class PurchasesService {
       invoiceNumber = await this.generatePurchaseInvoiceNumber(tx, purchaseDate);
     }
 
+    // P1-8: Load products for validation
+    const productIds = dto.details.map((d) => d.productId);
+    const uniqueProductIds = [...new Set(productIds)];
+    const products = await tx.product.findMany({
+      where: { id: { in: uniqueProductIds } },
+      select: { id: true, code: true, name: true },
+    });
+    type ProductInfo = { id: string; code: string; name: string };
+    const productMap = new Map<string, ProductInfo>(
+      products.map((p: ProductInfo) => [p.id, p] as const),
+    );
+
     // ----------------------------------------------------------------
     // Fix 1: No header-level tax or discount (VB6 FrmPembelian line 2843)
     // subtotal = sum of line totals, total = subtotal (no header adjustments)
@@ -296,6 +321,25 @@ export class PurchasesService {
 
     // Calculate subtotal from detail lines
     let subtotal = new Decimal(0);
+
+    // P1-8: Admin price validation on purchase
+    for (const detail of dto.details) {
+      const product = productMap.get(detail.productId);
+      if (detail.purchasePrice <= 0) {
+        throw new BadRequestException(
+          `Harga beli harus > 0 untuk produk ${product?.code ?? detail.productId}`,
+        );
+      }
+      if (
+        detail.sellPrice !== undefined &&
+        detail.sellPrice > 0 &&
+        detail.sellPrice < detail.purchasePrice
+      ) {
+        throw new BadRequestException(
+          `Harga jual (${detail.sellPrice}) tidak boleh lebih rendah dari harga beli (${detail.purchasePrice}) untuk produk ${product?.code ?? detail.productId}`,
+        );
+      }
+    }
 
     for (const detail of dto.details) {
       const linePrice = new Decimal(detail.purchasePrice);
@@ -330,17 +374,20 @@ export class PurchasesService {
     const total = subtotal;
 
     // ----------------------------------------------------------------
-    // Fix 2: Settlement — if kredit AND downPayment >= total, set lunas
-    // VB6 MdlPenjualan.bas line 98: If MDp = TnilaiBeli1 Then mLunas = "Lunas"
+    // P0-4: Purchase DP Validation (kredit)
+    // Reject if kredit and DP >= total (VB6 deviation fix)
     // ----------------------------------------------------------------
-    let settlement: 'lunas' | 'belum_lunas';
     if (dto.purchaseType === 'kredit' && downPayment.gte(total)) {
-      settlement = 'lunas';
-    } else if (dto.purchaseType === 'kredit') {
-      settlement = 'belum_lunas';
-    } else {
-      settlement = 'lunas';
+      throw new BadRequestException(
+        'DP tidak boleh >= total untuk pembelian kredit',
+      );
     }
+
+    // ----------------------------------------------------------------
+    // Fix 2: Settlement — kredit always belum_lunas, non-kredit always lunas
+    // ----------------------------------------------------------------
+    const settlement: 'lunas' | 'belum_lunas' =
+      dto.purchaseType === 'kredit' ? 'belum_lunas' : 'lunas';
 
     // Create purchase header (taxRate and discount stored as 0 per VB6)
     const header = await tx.purchaseHeader.create({
@@ -428,7 +475,7 @@ export class PurchasesService {
           0
         ) as avg_cost
         FROM purchase_details
-        WHERE product_id = ${detail.productId}::uuid AND remaining > 0
+        WHERE product_id = ${detail.productId}::uuid AND remaining > 0 AND is_validated = false
       `;
       const newCostPrice = new Decimal(Number(costCalc[0]?.avg_cost ?? 0));
 
@@ -441,6 +488,20 @@ export class PurchasesService {
       let margin = new Decimal(0);
       if (priceLevel1 && newCostPrice.gt(0)) {
         margin = new Decimal(priceLevel1.sellPrice.toString()).div(newCostPrice).minus(1).mul(100);
+      }
+
+      // P1-9: Margin check
+      if (margin.gt(0)) {
+        const minimumMargin = Number(await this.settingsService.getValue('minimum_margin', '5'));
+        if (margin.lt(minimumMargin)) {
+          const prodInfo = await tx.product.findUnique({
+            where: { id: detail.productId },
+            select: { code: true },
+          });
+          warnings.push(
+            `Margin barang "${prodInfo?.code}" (${margin.toFixed(2)}%) di bawah minimum (${minimumMargin}%)`,
+          );
+        }
       }
 
       await tx.product.update({
@@ -884,5 +945,78 @@ export class PurchasesService {
     );
 
     return updated;
+  }
+
+  // ====================================================================
+  // P2-GAP-06: DELETE — delete purchase with full FIFO reversal
+  // super_admin only; rejects if any items have been partially sold
+  // ====================================================================
+  async deletePurchase(id: string) {
+    const existing = await this.prisma.purchaseHeader.findUnique({
+      where: { id },
+      include: { details: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Pembelian dengan ID ${id} tidak ditemukan`);
+    }
+
+    // Check if any detail has been partially sold (remaining !== quantity)
+    for (const detail of existing.details) {
+      const remaining = new Decimal(detail.remaining.toString());
+      const quantity = new Decimal(detail.quantity.toString());
+      if (!remaining.eq(quantity)) {
+        throw new BadRequestException(
+          'Pembelian sudah ada yang terjual, tidak bisa dihapus',
+        );
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const oldProductIds = existing.details.map((d) => d.productId);
+
+      // Reverse supplier totalPurchases
+      await tx.supplier.update({
+        where: { id: existing.supplierId },
+        data: {
+          totalPurchases: {
+            decrement: new Decimal(existing.total.toString())
+              .toDecimalPlaces(2)
+              .toNumber(),
+          },
+        },
+      });
+
+      // Delete associated kas entries
+      await tx.cashTransaction.deleteMany({
+        where: { referenceType: 'purchase', referenceId: id },
+      });
+
+      // Delete all details
+      await tx.purchaseDetail.deleteMany({
+        where: { purchaseHeaderId: id },
+      });
+
+      // Delete the header
+      await tx.purchaseHeader.delete({ where: { id } });
+
+      // Recalculate FIFO stock for each affected product
+      for (const productId of [...new Set(oldProductIds)]) {
+        const sumResult = await tx.purchaseDetail.aggregate({
+          where: { productId },
+          _sum: { remaining: true },
+        });
+        const stockActual = Number(sumResult._sum.remaining ?? 0);
+        await tx.product.update({
+          where: { id: productId },
+          data: { stockActual },
+        });
+      }
+
+      // Recalculate supplier AP
+      await recalculateSupplierAp(tx, existing.supplierId);
+
+      this.logger.log(`Pembelian ${existing.invoiceNumber} (${id}) dihapus`);
+    });
   }
 }

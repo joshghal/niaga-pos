@@ -37,6 +37,22 @@ export class SuppliersController {
   }
 
   /**
+   * GET /api/suppliers/:id/purchases
+   * Get paginated purchase history for a supplier.
+   */
+  @Get(':id/purchases')
+  async findPurchaseHistory(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.suppliersService.findPurchaseHistory(id, {
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 20,
+    });
+  }
+
+  /**
    * GET /api/suppliers/:id
    * Get a single supplier by ID.
    * Accessible by all authenticated users.

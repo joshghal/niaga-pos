@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import Decimal from 'decimal.js';
 import { PaymentType } from '@kompres/shared';
+import { toast } from 'sonner';
 
 export interface PosItem {
   productId: string;
@@ -14,6 +15,9 @@ export interface PosItem {
   discount: number;
   taxPct: number;
   lineTotal: number;
+  minSellQty?: number;
+  packInfo?: string;
+  isPriceLocked?: boolean;
 }
 
 interface AddItemInput {
@@ -26,6 +30,9 @@ interface AddItemInput {
   stockActual: number;
   qty?: number;
   taxPct?: number;
+  minSellQty?: number;
+  packInfo?: string;
+  isPriceLocked?: boolean;
 }
 
 function calcLineTotal(sellPrice: number, qty: number, discount: number): number {
@@ -50,6 +57,11 @@ interface PosState {
   cardNumber: string;
   bankName: string;
   koreksiSaleId: string | null;
+  giroNumber: string;
+  giroDueDate: string;
+  headerDiscount: number;
+  costPriceMode: boolean;
+  pointsRedeemed: number;
 
   addItem: (input: AddItemInput) => void;
   removeItem: (index: number) => void;
@@ -67,6 +79,11 @@ interface PosState {
   setCardNumber: (num: string) => void;
   setBankName: (name: string) => void;
   setKoreksiSaleId: (id: string | null) => void;
+  setGiroNumber: (num: string) => void;
+  setGiroDueDate: (date: string) => void;
+  setHeaderDiscount: (pct: number) => void;
+  setCostPriceMode: (mode: boolean) => void;
+  setPointsRedeemed: (n: number) => void;
   getSubtotal: () => number;
   getTaxTotal: () => number;
   getGrandTotal: () => number;
@@ -87,14 +104,24 @@ const initialState = {
   cardNumber: '',
   bankName: '',
   koreksiSaleId: null as string | null,
+  giroNumber: '',
+  giroDueDate: '',
+  headerDiscount: 0,
+  costPriceMode: false,
+  pointsRedeemed: 0,
 };
 
 export const usePosStore = create<PosState>((set, get) => ({
   ...initialState,
 
   addItem: (input) => {
-    const qty = input.qty ?? 1;
+    let qty = input.qty ?? 1;
+    if (input.minSellQty && qty < input.minSellQty) {
+      toast.info(`Qty minimum jual ${input.name}: ${input.minSellQty}, disesuaikan`);
+      qty = input.minSellQty;
+    }
     set((state) => {
+      const price = state.costPriceMode ? input.costPrice : input.sellPrice;
       const existingIdx = state.items.findIndex((i) => i.productId === input.productId);
       if (existingIdx >= 0) {
         const updated = [...state.items];
@@ -115,13 +142,16 @@ export const usePosStore = create<PosState>((set, get) => ({
             code: input.code,
             name: input.name,
             unit: input.unit,
-            sellPrice: input.sellPrice,
+            sellPrice: price,
             costPrice: input.costPrice,
             stockActual: input.stockActual,
             qty,
             discount: 0,
             taxPct: input.taxPct ?? 0,
-            lineTotal: calcLineTotal(input.sellPrice, qty, 0),
+            lineTotal: calcLineTotal(price, qty, 0),
+            minSellQty: input.minSellQty,
+            packInfo: input.packInfo,
+            isPriceLocked: input.isPriceLocked,
           },
         ],
       };
@@ -171,10 +201,15 @@ export const usePosStore = create<PosState>((set, get) => ({
   setDownPayment: (dp) => set({ downPayment: dp }),
   setSaleDate: (date) => set({ saleDate: date }),
   setDueDate: (date) => set({ dueDate: date }),
-  setNotes: (notes) => set({ notes }),
+  setNotes: (notes) => set({ notes: notes.slice(0, 100) }),
   setCardNumber: (num) => set({ cardNumber: num }),
   setBankName: (name) => set({ bankName: name }),
   setKoreksiSaleId: (id) => set({ koreksiSaleId: id }),
+  setGiroNumber: (num) => set({ giroNumber: num }),
+  setGiroDueDate: (date) => set({ giroDueDate: date }),
+  setHeaderDiscount: (pct) => set({ headerDiscount: Math.min(100, Math.max(0, pct)) }),
+  setCostPriceMode: (mode) => set({ costPriceMode: mode }),
+  setPointsRedeemed: (n) => set({ pointsRedeemed: Math.max(0, n) }),
 
   getSubtotal: () => {
     const { items } = get();
@@ -186,12 +221,21 @@ export const usePosStore = create<PosState>((set, get) => ({
 
   getTaxTotal: () => {
     const subtotal = get().getSubtotal();
-    const { taxRate } = get();
-    return new Decimal(subtotal).mul(taxRate).div(100).toDP(0).toNumber();
+    const { taxRate, headerDiscount } = get();
+    const discountedSubtotal = headerDiscount > 0
+      ? new Decimal(subtotal).mul(new Decimal(1).minus(new Decimal(headerDiscount).div(100))).toNumber()
+      : subtotal;
+    return new Decimal(discountedSubtotal).mul(taxRate).div(100).toDP(0).toNumber();
   },
 
   getGrandTotal: () => {
-    return new Decimal(get().getSubtotal()).plus(get().getTaxTotal()).toNumber();
+    const subtotal = get().getSubtotal();
+    const { headerDiscount, pointsRedeemed } = get();
+    const discountedSubtotal = headerDiscount > 0
+      ? new Decimal(subtotal).mul(new Decimal(1).minus(new Decimal(headerDiscount).div(100))).toNumber()
+      : subtotal;
+    const total = new Decimal(discountedSubtotal).plus(get().getTaxTotal()).toNumber();
+    return pointsRedeemed > 0 ? Math.max(0, new Decimal(total).minus(pointsRedeemed).toNumber()) : total;
   },
 
   clear: () => set({ ...initialState, saleDate: new Date().toISOString().slice(0, 10) }),

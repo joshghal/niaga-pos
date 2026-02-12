@@ -1,4 +1,5 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import ReceivablesPage from '../page';
@@ -92,8 +93,8 @@ describe('ReceivablesPage', () => {
       expect(screen.getByText('INV-001')).toBeInTheDocument();
     });
 
-    // Click Bayar button
-    const payButton = screen.getByRole('button', { name: /bayar/i });
+    // Click Bayar button (exact match to avoid "Bayar Multi")
+    const payButton = screen.getByRole('button', { name: /^bayar$/i });
     await userEvent.click(payButton);
 
     await waitFor(() => {
@@ -120,5 +121,42 @@ describe('ReceivablesPage', () => {
     });
 
     expect(toast.success).toHaveBeenCalledWith('Piutang lunas');
+  });
+
+  it('renders Bayar Multi button', async () => {
+    render(<ReceivablesPage />);
+    await waitFor(() => {
+      expect(screen.getByText('INV-001')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /bayar multi/i })).toBeInTheDocument();
+  });
+
+  it('renders Lunaskan Semua button', async () => {
+    render(<ReceivablesPage />);
+    await waitFor(() => {
+      expect(screen.getByText('INV-001')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /lunaskan semua/i })).toBeInTheDocument();
+  });
+
+  // P0-8: Payment method dropdown
+  it('should render payment method select in payment dialog', async () => {
+    render(<ReceivablesPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('INV-001')).toBeInTheDocument();
+    });
+
+    // Open payment dialog (exact match to avoid "Bayar Multi")
+    const payButton = screen.getByRole('button', { name: /^bayar$/i });
+    await userEvent.click(payButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('Pembayaran Piutang')).toBeInTheDocument();
+    });
+
+    // Payment method select should exist
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Metode Pembayaran')).toBeInTheDocument();
   });
 });

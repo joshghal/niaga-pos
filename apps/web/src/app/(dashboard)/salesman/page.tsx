@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { ColumnDef } from '@tanstack/react-table';
 import { useAuthStore } from '@/hooks/use-auth';
-import { salesmanService, Salesman } from '@/services/salesman.service';
+import { salesmanService, Salesman, CommissionSummary } from '@/services/salesman.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { DataTable } from '@/components/shared/data-table';
 import { Input } from '@/components/ui/input';
@@ -35,6 +35,7 @@ export default function SalesmanPage() {
   const [searchValue, setSearchValue] = useState('');
   const [selectedSalesman, setSelectedSalesman] = useState<Salesman | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [commissionSummary, setCommissionSummary] = useState<CommissionSummary | null>(null);
 
   const {
     register,
@@ -65,9 +66,19 @@ export default function SalesmanPage() {
     }
   };
 
+  const loadCommissionSummary = async (salesmanId: string) => {
+    try {
+      const summary = await salesmanService.getCommissionSummary(salesmanId, accessToken || undefined);
+      setCommissionSummary(summary);
+    } catch {
+      setCommissionSummary(null);
+    }
+  };
+
   const handleAdd = () => {
     setMode('add');
     setSelectedSalesman(null);
+    setCommissionSummary(null);
     reset({
       code: '',
       name: '',
@@ -148,6 +159,7 @@ export default function SalesmanPage() {
         phone: salesman.phone || '',
         commissionRate: salesman.commissionRate,
       });
+      loadCommissionSummary(salesman.id);
     }
   };
 
@@ -278,6 +290,46 @@ export default function SalesmanPage() {
             <p className="text-xs text-yellow-800">
               <strong>Catatan:</strong> Salesman UMUM (0000) tidak dapat dihapus atau diubah kodenya.
             </p>
+          </div>
+        )}
+
+        {selectedSalesman && (
+          <div className="mt-4 border-t pt-3">
+            <h4 className="text-sm font-semibold mb-2">Ringkasan Komisi</h4>
+            <div className="grid grid-cols-4 gap-3">
+              <div className="space-y-1">
+                <Label className="text-muted-foreground text-xs">Rate Komisi</Label>
+                <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                  {Number(selectedSalesman.commissionRate)}%
+                </div>
+              </div>
+              {commissionSummary ? (
+                <>
+                  <div className="space-y-1">
+                    <Label className="text-muted-foreground text-xs">Total Penjualan</Label>
+                    <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                      Rp {Number(commissionSummary.totalSales).toLocaleString('id-ID')}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-muted-foreground text-xs">Total Komisi</Label>
+                    <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                      Rp {Number(commissionSummary.totalCommission).toLocaleString('id-ID')}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-muted-foreground text-xs">Sisa Komisi</Label>
+                    <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                      Rp {Number(commissionSummary.remaining).toLocaleString('id-ID')}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="col-span-3 flex items-center text-sm text-muted-foreground">
+                  Komisi dihitung dari rate x total penjualan salesman
+                </div>
+              )}
+            </div>
           </div>
         )}
       </Card>

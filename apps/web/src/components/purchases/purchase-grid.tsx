@@ -22,13 +22,18 @@ export function PurchaseGrid() {
 
     try {
       const product = await productsService.lookupProduct(barcode.trim(), accessToken || '');
+      const sellPrice1 = Number(product.sellPrice1);
+      const costPriceNum = Number(product.costPrice);
+      const margin = costPriceNum > 0 ? ((sellPrice1 - costPriceNum) / costPriceNum) * 100 : 0;
       addItem({
         productId: product.id,
         code: product.code,
         name: product.name,
         unit: product.unit,
-        purchasePrice: Number(product.costPrice),
+        purchasePrice: costPriceNum,
         taxPct: product.taxRate ?? 0,
+        lastPurchasePrice: costPriceNum,
+        margin: Math.round(margin * 100) / 100,
       });
       setBarcode('');
       inputRef.current?.focus();
@@ -66,6 +71,8 @@ export function PurchaseGrid() {
               <th className="p-2 text-left">Satuan</th>
               <th className="p-2 text-right">Qty</th>
               <th className="p-2 text-right">Harga Beli</th>
+              <th className="p-2 text-right">Harga Beli Terakhir</th>
+              <th className="p-2 text-right">Preview Harga Jual</th>
               <th className="p-2 text-right">Disc1</th>
               <th className="p-2 text-right">Disc2</th>
               <th className="p-2 text-right">Disc3</th>
@@ -84,6 +91,14 @@ export function PurchaseGrid() {
                 <td className="p-2 text-right">{item.qty}</td>
                 <td className="p-2 text-right font-mono">
                   {new Intl.NumberFormat('id-ID').format(item.purchasePrice)}
+                </td>
+                <td className="p-2 text-right font-mono text-muted-foreground">
+                  {item.lastPurchasePrice > 0 ? new Intl.NumberFormat('id-ID').format(item.lastPurchasePrice) : '-'}
+                </td>
+                <td className="p-2 text-right font-mono text-muted-foreground">
+                  {item.purchasePrice > 0 && item.margin > 0
+                    ? new Intl.NumberFormat('id-ID').format(Math.round(item.purchasePrice * (1 + item.margin / 100)))
+                    : '-'}
                 </td>
                 <td className="p-2 text-right">{item.disc1}</td>
                 <td className="p-2 text-right">{item.disc2}</td>
@@ -106,7 +121,7 @@ export function PurchaseGrid() {
             ))}
             {items.length === 0 && (
               <tr>
-                <td colSpan={12} className="p-4 text-center text-muted-foreground">
+                <td colSpan={14} className="p-4 text-center text-muted-foreground">
                   Belum ada barang
                 </td>
               </tr>

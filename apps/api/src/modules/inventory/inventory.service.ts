@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PackagingService } from '../products/packaging.service';
 import { CreateStockAdjustmentDto } from './dto/create-stock-adjustment.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
+import { CreateStockOpnameDto } from './dto/create-stock-opname.dto';
 import {
   QueryStockAdjustmentDto,
   QueryTransferDto,
@@ -85,7 +86,7 @@ export class InventoryService {
           SELECT id, remaining, purchase_price,
                  discount_1, discount_2, discount_3, discount_4, tax_pct
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
           ORDER BY purchase_date ASC, purchase_time ASC
           FOR UPDATE
         `;
@@ -131,7 +132,7 @@ export class InventoryService {
         const stockSum = await tx.$queryRaw`
           SELECT COALESCE(SUM(remaining), 0) as total
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         stockAfter = new Decimal(
           Number((stockSum as any[])[0]?.total ?? 0),
@@ -175,7 +176,7 @@ export class InventoryService {
       });
 
       // B10: Expense for stock loss — optional gate (VB6: FrmPenyesuaianStok.frm)
-      if (difference.lt(0) && totalCostConsumed.gt(0) && dto.createExpense === true) {
+      if (difference.lt(0) && totalCostConsumed.gt(0) && dto.createExpense !== false) {
         await tx.operationalExpense.create({
           data: {
             expenseDate: new Date(dto.adjustmentDate),
@@ -400,7 +401,7 @@ export class InventoryService {
                  ph.invoice_number
           FROM purchase_details pd
           LEFT JOIN purchase_headers ph ON ph.id = pd.purchase_header_id
-          WHERE pd.product_id = ${item.productId}::uuid AND pd.remaining > 0
+          WHERE pd.product_id = ${item.productId}::uuid AND pd.remaining > 0 AND pd.is_validated = false
           ORDER BY pd.purchase_date ASC, pd.purchase_time ASC
           FOR UPDATE OF pd
         `;
@@ -460,7 +461,7 @@ export class InventoryService {
         const stockSum = await tx.$queryRaw`
           SELECT COALESCE(SUM(remaining), 0) as total
           FROM purchase_details
-          WHERE product_id = ${item.productId}::uuid AND remaining > 0
+          WHERE product_id = ${item.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         const fifoStock = new Decimal(
           Number((stockSum as any[])[0]?.total ?? 0),
@@ -782,6 +783,137 @@ export class InventoryService {
     return this.prisma.transferType.create({
       data: { code: dto.code, description: dto.description },
     });
+  }
+
+  // ====================================================================
+  // stockOpname — batch stock count with variance calculation
+  // ====================================================================
+
+  async stockOpname(dto: CreateStockOpnameDto, operator: string) {
+    const opnameDate = dto.opnameDate
+      ? new Date(dto.opnameDate)
+      : new Date();
+
+    if (!dto.items || dto.items.length === 0) {
+      throw new BadRequestException('Item stock opname tidak boleh kosong');
+    }
+
+    // Validate all products exist
+    const productIds = [...new Set(dto.items.map((i) => i.productId))];
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, code: true, name: true, stockActual: true },
+    });
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
+    for (const item of dto.items) {
+      if (!productMap.has(item.productId)) {
+        throw new NotFoundException(
+          `Produk dengan ID ${item.productId} tidak ditemukan`,
+        );
+      }
+    }
+
+    const adjustments: any[] = [];
+
+    for (const item of dto.items) {
+      const product = productMap.get(item.productId)!;
+      const systemStock = new Decimal(product.stockActual);
+      const physicalCount = new Decimal(item.physicalCount);
+      const variance = physicalCount.minus(systemStock);
+
+      if (variance.eq(0)) {
+        continue; // No adjustment needed
+      }
+
+      // Only handle stock decrease (variance < 0) via FIFO consumption
+      // Stock increase is not supported per VB6 alignment (A4)
+      if (variance.gt(0)) {
+        // Skip increase items — log but don't adjust
+        this.logger.warn(
+          `Stock opname: ${product.code} has positive variance ${variance} — skipped (use purchase to add stock)`,
+        );
+        adjustments.push({
+          productId: item.productId,
+          productCode: product.code,
+          systemStock: systemStock.toNumber(),
+          physicalCount: item.physicalCount,
+          variance: variance.toNumber(),
+          adjusted: false,
+          reason: 'Positive variance — use purchase to add stock',
+        });
+        continue;
+      }
+
+      // Create stock adjustment for decrease
+      const adjustment = await this.createStockAdjustment(
+        {
+          adjustmentDate: opnameDate.toISOString().slice(0, 10),
+          productId: item.productId,
+          actualStock: item.physicalCount,
+          reason: `Stock opname — selisih: ${variance}`,
+        },
+        operator,
+      );
+
+      adjustments.push({
+        productId: item.productId,
+        productCode: product.code,
+        systemStock: systemStock.toNumber(),
+        physicalCount: item.physicalCount,
+        variance: variance.toNumber(),
+        adjusted: true,
+        adjustmentId: adjustment.id,
+      });
+    }
+
+    return {
+      opnameDate: opnameDate.toISOString().slice(0, 10),
+      totalItems: dto.items.length,
+      adjustedCount: adjustments.filter((a) => a.adjusted).length,
+      adjustments,
+    };
+  }
+
+  // ====================================================================
+  // confirmTransfer — mark a pending transfer as confirmed
+  // ====================================================================
+
+  async confirmTransfer(id: string) {
+    const transfer = await this.prisma.transferHeader.findUnique({
+      where: { id },
+      select: { id: true, transferNumber: true, status: true },
+    });
+
+    if (!transfer) {
+      throw new NotFoundException(
+        `Transfer dengan ID ${id} tidak ditemukan`,
+      );
+    }
+
+    if (transfer.status === 'confirmed') {
+      throw new BadRequestException(
+        `Transfer ${transfer.transferNumber} sudah dikonfirmasi`,
+      );
+    }
+
+    const updated = await this.prisma.transferHeader.update({
+      where: { id },
+      data: { status: 'confirmed' },
+      include: {
+        details: {
+          include: {
+            product: {
+              select: { id: true, code: true, name: true, unit: true },
+            },
+          },
+        },
+      },
+    });
+
+    this.logger.log(`Transfer ${transfer.transferNumber} dikonfirmasi`);
+
+    return updated;
   }
 
   // ====================================================================

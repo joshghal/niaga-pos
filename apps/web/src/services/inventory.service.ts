@@ -106,6 +106,14 @@ export const inventoryService = {
     return res.data;
   },
 
+  // Stock Opname
+  async submitStockOpname(
+    data: { items: { productId: string; physicalCount: number }[]; opnameDate: string },
+    token?: string,
+  ): Promise<{ message: string }> {
+    return apiClient.post<{ message: string }>('/inventory/stock-opname', data, { token });
+  },
+
   // Mutations
   async getMutations(params?: { from?: string; to?: string }, token?: string): Promise<StockMutation[]> {
     const qs = new URLSearchParams();

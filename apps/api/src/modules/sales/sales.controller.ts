@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
@@ -62,6 +63,23 @@ export class SalesController {
 
     return {
       message: 'Penjualan berhasil ditambahkan',
+      data: sale,
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // PUT /api/sales/:id — correct sale (reverse + re-create)
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Put(':id')
+  async correct(
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() dto: CreateSaleDto,
+    @CurrentUser('fullName') operator: string,
+  ) {
+    const sale = await this.salesService.correctSale(id, dto, operator);
+    return {
+      message: 'Penjualan berhasil dikoreksi',
       data: sale,
     };
   }

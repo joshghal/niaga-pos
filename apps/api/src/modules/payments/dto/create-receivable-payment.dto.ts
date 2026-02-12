@@ -14,4 +14,16 @@ export class CreateReceivablePaymentDto {
   @IsOptional()
   @IsString()
   paymentMethod?: string;
+
+  @IsOptional()
+  @IsString()
+  bankName?: string;
+
+  @IsOptional()
+  @IsString()
+  giroNumber?: string;
+
+  @IsOptional()
+  @IsDateString()
+  giroDueDate?: string;
 }

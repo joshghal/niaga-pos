@@ -109,6 +109,8 @@ export class SalesService {
         isService: true,
         purchasePrice: true,
         defaultDiscount: true,
+        categoryId: true,
+        isPriceLocked: true,
       },
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
@@ -180,14 +182,37 @@ export class SalesService {
     }
 
     const saleDate = new Date(dto.saleDate);
-    const headerDiscount = new Decimal(0); // DEV-SALE-16: VB6 only has item-level discount
+
+    // P1-19: Date backdating validation
+    const maxBackdateDays = Number(await this.settingsService.getValue('max_backdate_days', '3650'));
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const minDate = new Date(today);
+    minDate.setDate(minDate.getDate() - maxBackdateDays);
+    if (saleDate < minDate) {
+      throw new BadRequestException(
+        `Tanggal penjualan tidak boleh lebih dari ${maxBackdateDays} hari yang lalu`,
+      );
+    }
+
+    const headerDiscount = new Decimal(dto.discount ?? 0);
     const headerTaxRate = new Decimal(0);  // DEV-SALE-16: VB6 only has item-level tax
     const downPayment = new Decimal(dto.downPayment ?? 0);
+
+    // P1-2: Cache PPN settings for auto-apply
+    const ppnEnabled = await this.settingsService.getTypedValue<boolean>('ppn_enabled', false);
+    const ppnRate = ppnEnabled ? Number(await this.settingsService.getValue('ppn_rate', '11')) : 0;
+
+    // P1-1: Cache lock_sell_below_cost setting
+    const lockHargaJual = await this.settingsService.getTypedValue<boolean>('lock_sell_below_cost', false);
 
     return this.prisma.$transaction(
       async (tx) => {
         // Generate invoice number
         const invoiceNumber = await this.generateInvoiceNumber(tx, saleDate);
+
+        // P1-1: Initialize warnings array
+        const warnings: string[] = [];
 
         // B1/B2/B3: Price resolution before FIFO loop
         const customerPriceType = customer?.priceType ?? 1;
@@ -224,8 +249,12 @@ export class SalesService {
         }
 
         // Resolve prices for items without explicit sellPrice (not in group pricing)
+        // Also force-resolve for isPriceLocked products even if DTO has sellPrice
         for (const item of dto.items) {
-          if (!priceOverrides.has(item.productId) && (!item.sellPrice || item.sellPrice === 0)) {
+          const prod = productMap.get(item.productId);
+          const needsResolve = !priceOverrides.has(item.productId) &&
+            ((!item.sellPrice || item.sellPrice === 0) || prod?.isPriceLocked);
+          if (needsResolve) {
             const resolved = await this.priceResolverService.resolvePrice(
               tx, item.productId, customerPriceType, item.quantity,
             );
@@ -244,7 +273,12 @@ export class SalesService {
           const product = productMap.get(item.productId);
           // B1: Use resolved price if available, fallback to DTO sellPrice
           const resolvedPrice = priceOverrides.get(item.productId);
-          const sellPrice = resolvedPrice ? resolvedPrice.price : new Decimal(item.sellPrice ?? 0);
+          let finalSellPrice = resolvedPrice ? resolvedPrice.price : new Decimal(item.sellPrice ?? 0);
+
+          // DEV-013: isPriceLocked — override DTO price with resolved price level 1
+          if (product?.isPriceLocked && resolvedPrice) {
+            finalSellPrice = resolvedPrice.price;
+          }
           // DEV-P1-04: 3-tier discount precedence: item > product > customer
           const itemDiscount = new Decimal(item.discountPct ?? 0);
           const productDiscount = product?.defaultDiscount ? new Decimal(product.defaultDiscount) : new Decimal(0);
@@ -253,12 +287,60 @@ export class SalesService {
             : productDiscount.gt(0)
               ? productDiscount
               : customerDefaultDiscount;
-          const taxPct = new Decimal(item.taxPct ?? 0);
+          // P1-2: Auto-apply PPN if taxPct is 0 and PPN is enabled
+          let taxPct = new Decimal(item.taxPct ?? 0);
+          if (taxPct.eq(0) && ppnEnabled) {
+            taxPct = new Decimal(ppnRate);
+          }
+
+          // P13-B3: Auto-apply promotions
+          let isPromo = item.isPromo ?? false;
+          let promotionId: string | null = null;
+
+          if (item.isPromo === true) {
+            // Explicit promo flag — validate it exists
+            const promo = await tx.promotion.findFirst({
+              where: {
+                productId: item.productId,
+                isActive: true,
+                startDate: { lte: saleDate },
+                endDate: { gte: saleDate },
+              },
+            });
+            if (promo) {
+              promotionId = promo.id;
+            } else {
+              isPromo = false;
+            }
+          } else if (item.isPromo !== false) {
+            // isPromo not explicitly set — auto-detect active promotions
+            try {
+              const promoResult = await this.priceResolverService.applyPromotions(
+                tx,
+                item.productId,
+                product?.categoryId ?? null,
+                item.quantity,
+                finalSellPrice,
+                saleDate,
+              );
+              if (promoResult.promoApplied) {
+                isPromo = true;
+                promotionId = promoResult.promotionId;
+                // Apply price adjustment (percentage_discount / fixed_price)
+                if (promoResult.adjustedPrice.lt(finalSellPrice)) {
+                  finalSellPrice = promoResult.adjustedPrice;
+                }
+              }
+            } catch {
+              // Promo lookup failed — proceed without promo
+              this.logger.warn(`Promo auto-detect failed for product ${item.productId}`);
+            }
+          }
 
           // DEV-SALE-01: Service items (Jasa) skip FIFO — VB6: MdlPenjualan.bas:128-138
           if (product?.isService) {
             // Calculate line subtotal
-            let lineTotal = sellPrice.mul(qty);
+            let lineTotal = finalSellPrice.mul(qty);
             if (discountPct.gt(0)) {
               lineTotal = lineTotal.mul(
                 new Decimal(1).minus(discountPct.div(100)),
@@ -271,29 +353,18 @@ export class SalesService {
             }
             subtotal = subtotal.plus(lineTotal);
 
-            // A8: Promo validation for service items
-            let isPromo = item.isPromo ?? false;
-            if (isPromo) {
-              const promo = await tx.promotion.findFirst({
-                where: {
-                  productId: item.productId,
-                  isActive: true,
-                  startDate: { lte: saleDate },
-                  endDate: { gte: saleDate },
-                },
-              });
-              if (!promo) {
-                isPromo = false;
-              }
-            }
-
             // Service items: costPrice from product.purchasePrice, no FIFO allocation
-            const serviceCost = new Decimal(product.purchasePrice);
+            // DEV-008: PIUTANG/NOTA service items use sellPrice as costPrice (VB6: MdlPenjualan.bas)
+            let serviceCost = new Decimal(product.purchasePrice);
+            const upperName = product.name.toUpperCase();
+            if (upperName.startsWith('PIUTANG') || upperName.startsWith('NOTA ')) {
+              serviceCost = finalSellPrice;
+            }
             allSaleDetails.push({
               purchaseDetailId: null,
               productId: item.productId,
               costPrice: serviceCost.toDecimalPlaces(2).toNumber(),
-              sellPrice: sellPrice.toNumber(),
+              sellPrice: finalSellPrice.toNumber(),
               quantity: qty.toNumber(),
               discountPct: discountPct.toNumber(),
               taxPct: taxPct.toNumber(),
@@ -302,6 +373,7 @@ export class SalesService {
                 .toDecimalPlaces(2)
                 .toNumber(),
               isPromo,
+              promotionId,
             });
             continue; // skip to next item
           }
@@ -322,8 +394,23 @@ export class SalesService {
             qty,
           );
 
+          // P1-1: Minimum sell price check
+          if (fifoResult.allocations.length > 0) {
+            const latestCostPrice = fifoResult.allocations[0].costPrice;
+            if (finalSellPrice.gt(0) && finalSellPrice.lt(latestCostPrice)) {
+              if (lockHargaJual && !item.ignoreMinPrice) {
+                throw new BadRequestException(
+                  `Harga jual ${product?.code} (${finalSellPrice.toDecimalPlaces(2)}) di bawah harga pokok (${latestCostPrice.toDecimalPlaces(2)})`,
+                );
+              }
+              warnings.push(
+                `Harga jual ${product?.code} (${finalSellPrice.toDecimalPlaces(2)}) di bawah harga pokok (${latestCostPrice.toDecimalPlaces(2)})`,
+              );
+            }
+          }
+
           // Calculate line subtotal
-          let lineTotal = sellPrice.mul(qty);
+          let lineTotal = finalSellPrice.mul(qty);
           if (discountPct.gt(0)) {
             lineTotal = lineTotal.mul(
               new Decimal(1).minus(discountPct.div(100)),
@@ -336,32 +423,13 @@ export class SalesService {
           }
           subtotal = subtotal.plus(lineTotal);
 
-          // A8: Commission — VB6: commission is always product.commission * qty
-          // regardless of promo status (MdlPenjualan.bas lines 162-174)
-          let isPromo = item.isPromo ?? false;
-
-          if (isPromo) {
-            // Validate against Promotion table — promo only marks for point calc
-            const promo = await tx.promotion.findFirst({
-              where: {
-                productId: item.productId,
-                isActive: true,
-                startDate: { lte: saleDate },
-                endDate: { gte: saleDate },
-              },
-            });
-            if (!promo) {
-              isPromo = false; // no valid promo, reset flag
-            }
-          }
-
           // Create sale_details (one per FIFO allocation)
           for (const alloc of fifoResult.allocations) {
             allSaleDetails.push({
               purchaseDetailId: alloc.purchaseDetailId,
               productId: item.productId,
               costPrice: alloc.costPrice.toDecimalPlaces(2).toNumber(),
-              sellPrice: sellPrice.toNumber(),
+              sellPrice: finalSellPrice.toNumber(),
               quantity: alloc.quantity.toNumber(),
               discountPct: discountPct.toNumber(),
               taxPct: taxPct.toNumber(),
@@ -372,6 +440,7 @@ export class SalesService {
                     .toNumber()
                 : 0,
               isPromo,
+              promotionId,
             });
           }
 
@@ -413,6 +482,8 @@ export class SalesService {
           const parts = [dto.bankName, dto.notes].filter(Boolean);
           composedNotes = parts.join('/') || null;
         }
+        // Fix 14: Truncate notes to 100 chars (VB6 field length limit)
+        if (composedNotes) composedNotes = composedNotes.slice(0, 100);
 
         // Create sale header
         const header = await tx.saleHeader.create({
@@ -431,6 +502,7 @@ export class SalesService {
             taxRate: headerTaxRate.toDecimalPlaces(2).toNumber(),
             discount: headerDiscount.toDecimalPlaces(2).toNumber(),
             commission: salesmanCommissionRate.toDecimalPlaces(2).toNumber(),
+            operatorCommission: dto.operatorCommission ?? 0,
             cardNumber: dto.cardNumber ?? null,
             totalPaid: effectivePayment.toDecimalPlaces(2).toNumber(),
             notes: composedNotes,
@@ -561,12 +633,65 @@ export class SalesService {
           await recalculateCustomerAr(tx, dto.customerId);
         }
 
+        // P0-1: Customer Deposit Deduction on Sale
+        let depositDeducted = new Decimal(0);
+        if (dto.useDeposit === true && dto.customerId) {
+          // Calculate customer's deposit balance
+          const deposits = await tx.customerDeposit.findMany({
+            where: { customerId: dto.customerId },
+            select: { creditAmount: true, debitAmount: true },
+          });
+          const balance = deposits.reduce(
+            (sum, d) => sum.plus(new Decimal(d.creditAmount)).minus(new Decimal(d.debitAmount)),
+            new Decimal(0),
+          );
+
+          if (balance.gt(0)) {
+            // Calculate remaining amount due
+            const currentTotalPaid = new Decimal(header.totalPaid);
+            const remaining = total.minus(currentTotalPaid);
+
+            if (remaining.gt(0)) {
+              // Deduct min(balance, remaining)
+              depositDeducted = Decimal.min(balance, remaining);
+
+              // Create CustomerDeposit debit record
+              await tx.customerDeposit.create({
+                data: {
+                  receiptNumber: `DP-${invoiceNumber}`,
+                  customerId: dto.customerId,
+                  depositDate: saleDate,
+                  creditAmount: 0,
+                  debitAmount: depositDeducted.toDecimalPlaces(2).toNumber(),
+                  source: `Potong deposit penjualan ${invoiceNumber}`,
+                  operator,
+                },
+              });
+
+              // Update sale header
+              const newTotalPaid = currentTotalPaid.plus(depositDeducted);
+              const newSettlement = newTotalPaid.gte(total) ? 'lunas' : 'belum_lunas';
+
+              await tx.saleHeader.update({
+                where: { id: header.id },
+                data: {
+                  totalPaid: newTotalPaid.toDecimalPlaces(2).toNumber(),
+                  settlement: newSettlement,
+                },
+              });
+
+              // Recalculate customer AR after deposit deduction
+              await recalculateCustomerAr(tx, dto.customerId);
+            }
+          }
+        }
+
         this.logger.log(
           `Penjualan ${invoiceNumber} berhasil dibuat oleh ${operator} — total: ${total.toDecimalPlaces(2)}`,
         );
 
         // Return created sale with details
-        return tx.saleHeader.findUnique({
+        const result = await tx.saleHeader.findUnique({
           where: { id: header.id },
           include: {
             customer: {
@@ -590,6 +715,18 @@ export class SalesService {
             },
           },
         });
+
+        // P1-1: Attach warnings to response
+        if (warnings.length > 0) {
+          (result as any).warnings = warnings;
+        }
+
+        // P0-1: Attach depositDeducted to response
+        if (depositDeducted.gt(0)) {
+          (result as any).depositDeducted = depositDeducted.toDecimalPlaces(2).toNumber();
+        }
+
+        return result;
       },
       { timeout: 15000 },
     );
@@ -737,7 +874,9 @@ export class SalesService {
     const sale = await this.prisma.saleHeader.findUnique({
       where: { id },
       include: {
-        details: true,
+        details: {
+          orderBy: [{ createdAt: 'asc' }, { quantity: 'desc' }],
+        },
         saleReturns: { select: { id: true } },
         receivablePayments: { select: { id: true } },
         invoiceCancellations: { select: { id: true } },
@@ -840,6 +979,120 @@ export class SalesService {
   }
 
   // ====================================================================
+  // correctSale — reverse old sale and re-create with corrected data
+  // ====================================================================
+
+  async correctSale(id: string, dto: CreateSaleDto, operator: string) {
+    const sale = await this.prisma.saleHeader.findUnique({
+      where: { id },
+      include: {
+        details: {
+          orderBy: [{ createdAt: 'asc' }, { quantity: 'desc' }],
+        },
+        saleReturns: { select: { id: true } },
+        invoiceCancellations: { select: { id: true } },
+        receivablePayments: { select: { id: true } },
+      },
+    });
+
+    if (!sale) {
+      throw new NotFoundException(
+        `Penjualan dengan ID ${id} tidak ditemukan`,
+      );
+    }
+
+    if (sale.invoiceCancellations.length > 0) {
+      throw new BadRequestException(
+        'Faktur sudah dibatalkan, tidak bisa dikoreksi',
+      );
+    }
+
+    if (sale.saleReturns.length > 0) {
+      throw new BadRequestException(
+        'Faktur sudah memiliki retur, tidak bisa dikoreksi',
+      );
+    }
+
+    // Validate backdate
+    const saleDate = new Date(dto.saleDate);
+    const maxBackdateDays = Number(await this.settingsService.getValue('max_backdate_days', '3650'));
+    const todayDate = new Date();
+    todayDate.setHours(0, 0, 0, 0);
+    const minDate = new Date(todayDate);
+    minDate.setDate(minDate.getDate() - maxBackdateDays);
+    if (saleDate < minDate) {
+      throw new BadRequestException(
+        `Tanggal penjualan tidak boleh lebih dari ${maxBackdateDays} hari yang lalu`,
+      );
+    }
+
+    // Phase 1: Reverse the old sale in a transaction
+    await this.prisma.$transaction(
+      async (tx) => {
+        // 1. Delete kas entries for the sale
+        await tx.cashTransaction.deleteMany({
+          where: { referenceType: 'sale', referenceId: id },
+        });
+
+        // 2. Delete AR payments' kas entries, then AR payments themselves
+        if (sale.receivablePayments.length > 0) {
+          const paymentIds = sale.receivablePayments.map((p) => p.id);
+          await tx.cashTransaction.deleteMany({
+            where: { referenceType: 'receivable_payment', referenceId: { in: paymentIds } },
+          });
+          await tx.receivablePayment.deleteMany({
+            where: { saleHeaderId: id },
+          });
+        }
+
+        // 3. Reverse FIFO for each detail
+        for (const detail of sale.details) {
+          if (detail.purchaseDetailId) {
+            await this.fifoService.reverseFifo(
+              tx,
+              detail.purchaseDetailId,
+              new Decimal(detail.quantity),
+            );
+          }
+        }
+
+        // 4. Reduce customer totalPurchases + recalculate AR
+        if (sale.customerId) {
+          await tx.customer.update({
+            where: { id: sale.customerId },
+            data: {
+              totalPurchases: { decrement: Number(sale.total) },
+            },
+          });
+          await recalculateCustomerAr(tx, sale.customerId);
+        }
+
+        // 5. Delete sale details and header
+        await tx.saleDetail.deleteMany({ where: { saleHeaderId: id } });
+        await tx.saleHeader.delete({ where: { id } });
+
+        // 6. Recalculate FIFO stock for each affected product
+        const affectedProductIds = [...new Set(sale.details.map((d) => d.productId))];
+        for (const productId of affectedProductIds) {
+          const batches = await tx.purchaseDetail.aggregate({
+            where: { productId, isValidated: false },
+            _sum: { remaining: true },
+          });
+          const stockActual = batches._sum.remaining ?? 0;
+          await tx.product.update({
+            where: { id: productId },
+            data: { stockActual },
+          });
+        }
+      },
+      { timeout: 15000 },
+    );
+
+    // Phase 2: Create the corrected sale (has its own transaction)
+    return this.create(dto, operator);
+  }
+
+  // ====================================================================
   // generateInvoiceNumber — FJ-YYMMDDNNNN (VB6: 2-digit year, no extra hyphen)
   // ====================================================================
 
@@ -852,18 +1105,20 @@ export class SalesService {
     const prefixSetting = await this.settingsService.getValue('prefix_sale_invoice', 'FJ');
     const prefix = `${prefixSetting}-${dateStr}`;
 
-    const lastSale = await tx.saleHeader.findFirst({
-      where: {
-        invoiceNumber: { startsWith: prefix },
-      },
-      orderBy: { invoiceNumber: 'desc' },
-      select: { invoiceNumber: true },
-    });
+    // Fix 8: Use FOR UPDATE to prevent invoice number collision on concurrent sales
+    const likePattern = `${prefix}%`;
+    const result = await tx.$queryRaw<Array<{ invoice_number: string }>>`
+      SELECT invoice_number FROM sale_headers
+      WHERE invoice_number LIKE ${likePattern}
+      ORDER BY invoice_number DESC
+      LIMIT 1
+      FOR UPDATE
+    `;
 
     let seq = 1;
-    if (lastSale) {
+    if (result.length > 0) {
       const lastSeq = parseInt(
-        lastSale.invoiceNumber.slice(-4) || '0',
+        result[0].invoice_number.slice(-4) || '0',
         10,
       );
       seq = lastSeq + 1;

@@ -1,15 +1,11 @@
 import * as request from 'supertest';
-import { getServer, closeApp, tokens, ids } from './helpers/test-state';
+import { getServer, tokens, ids } from './helpers/test-state';
 
 describe('15-reorder (Phase 4.13)', () => {
   let server: any;
 
   beforeAll(async () => {
     server = await getServer();
-  });
-
-  afterAll(async () => {
-    await closeApp();
   });
 
   // ===========================================================================

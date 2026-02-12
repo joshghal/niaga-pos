@@ -7,8 +7,10 @@ import { useHotkeys } from '@/hooks/use-hotkeys';
 import { salesService, type Sale } from '@/services/sales.service';
 import { returnsService, type SaleReturn } from '@/services/returns.service';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 
 interface ReturnItem {
   productId: string;
@@ -27,6 +29,9 @@ export default function SaleReturnsPage() {
   const [history, setHistory] = useState<SaleReturn[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [nonInvoiceMode, setNonInvoiceMode] = useState(false);
+  const [deductPoints, setDeductPoints] = useState(true);
+  const [returnMode, setReturnMode] = useState<'cash' | 'deposit' | 'points'>('cash');
   const [dateRange, setDateRange] = useState({
     from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
     to: new Date().toISOString().slice(0, 10),
@@ -67,10 +72,14 @@ export default function SaleReturnsPage() {
     if (!invoiceSearch.trim() || !accessToken) return;
     setLoading(true);
     try {
-      // Backend expects sale ID, but user searches by invoice number
-      // For now, we'll need to add a searchByInvoice endpoint or use existing endpoint
-      // Assuming we can search by ID directly for demo
-      const sale = await salesService.getSale(invoiceSearch.trim(), accessToken!);
+      const res = await salesService.listSales({ search: invoiceSearch.trim() }, accessToken!);
+      if (res.data.length === 0) {
+        toast.error('Faktur tidak ditemukan');
+        setSelectedSale(null);
+        setReturnItems([]);
+        return;
+      }
+      const sale = await salesService.getSale(res.data[0].id, accessToken!);
       setSelectedSale(sale);
       setReturnItems(
         (sale.items || []).map((item) => ({
@@ -103,7 +112,8 @@ export default function SaleReturnsPage() {
   };
 
   const handleSave = async () => {
-    if (!selectedSale || !accessToken) return;
+    if (!nonInvoiceMode && !selectedSale) return;
+    if (!accessToken) return;
     const itemsToReturn = returnItems.filter((i) => i.qtyRetur > 0);
     if (itemsToReturn.length === 0) {
       toast.error('Tidak ada item yang diretur');
@@ -113,7 +123,9 @@ export default function SaleReturnsPage() {
     try {
       await returnsService.createSaleReturn(
         {
-          saleHeaderId: selectedSale.id,
+          saleHeaderId: nonInvoiceMode ? undefined : selectedSale!.id,
+          deductPoints: deductPoints,
+          returnMode: returnMode,
           items: itemsToReturn.map((i) => ({
             productId: i.productId,
             quantity: i.qtyRetur,
@@ -146,21 +158,74 @@ export default function SaleReturnsPage() {
     <div className="flex h-full flex-col gap-4 p-4">
       <h1 className="text-xl font-bold">Retur Penjualan</h1>
 
-      {/* Search */}
-      <div className="flex gap-2">
-        <div className="flex-1">
-          <Label>Cari Faktur (ID)</Label>
-          <Input
-            value={invoiceSearch}
-            onChange={(e) => setInvoiceSearch(e.target.value)}
-            placeholder="Masukkan ID Faktur"
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-          />
-        </div>
-        <Button onClick={handleSearch} disabled={loading} className="mt-6">
-          {loading ? 'Mencari...' : 'Cari'}
-        </Button>
+      {/* Non-Invoice Toggle */}
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="non-invoice"
+          checked={nonInvoiceMode}
+          onCheckedChange={(c) => {
+            setNonInvoiceMode(!!c);
+            setSelectedSale(null);
+            setReturnItems([]);
+            setInvoiceSearch('');
+          }}
+        />
+        <Label htmlFor="non-invoice" className="cursor-pointer text-sm">
+          Retur Non-Faktur
+        </Label>
       </div>
+
+      {/* Deduct Points & Return Mode (only when invoice is selected) */}
+      {selectedSale && !nonInvoiceMode && (
+        <div className="flex gap-6 items-start rounded-md border p-3 bg-muted/30">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="deduct-points"
+              checked={deductPoints}
+              onCheckedChange={(c) => setDeductPoints(!!c)}
+            />
+            <Label htmlFor="deduct-points" className="cursor-pointer text-sm">
+              Potong Poin
+            </Label>
+          </div>
+
+          <div className="space-y-2">
+            <Label className="text-sm font-semibold">Mode Retur:</Label>
+            <RadioGroup value={returnMode} onValueChange={(v) => setReturnMode(v as 'cash' | 'deposit' | 'points')}>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem value="cash" id="mode-cash" />
+                <Label htmlFor="mode-cash" className="cursor-pointer text-sm">Tunai</Label>
+              </div>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem value="deposit" id="mode-deposit" />
+                <Label htmlFor="mode-deposit" className="cursor-pointer text-sm">Deposit</Label>
+              </div>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem value="points" id="mode-points" />
+                <Label htmlFor="mode-points" className="cursor-pointer text-sm">Poin</Label>
+              </div>
+            </RadioGroup>
+          </div>
+        </div>
+      )}
+
+      {/* Search */}
+      {!nonInvoiceMode && (
+        <div className="flex gap-2">
+          <div className="flex-1">
+            <Label>Cari No Faktur</Label>
+            <Input
+              value={invoiceSearch}
+              onChange={(e) => setInvoiceSearch(e.target.value)}
+              placeholder="Masukkan No Faktur"
+              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+            />
+          </div>
+          <Button onClick={handleSearch} disabled={loading} className="mt-6">
+            {loading ? 'Mencari...' : 'Cari'}
+          </Button>
+        </div>
+      )}
 
       {/* Invoice Details */}
       {selectedSale && (
@@ -221,7 +286,7 @@ export default function SaleReturnsPage() {
         </div>
       )}
 
-      {selectedSale && (
+      {(selectedSale || (nonInvoiceMode && returnItems.length > 0)) && (
         <div className="flex justify-end">
           <Button onClick={handleSave} disabled={saving} className="w-32">
             {saving ? 'Menyimpan...' : 'Simpan'}

@@ -14,6 +14,8 @@ import { PaymentsService } from './payments.service';
 import { CreateReceivablePaymentDto } from './dto/create-receivable-payment.dto';
 import { CreatePayablePaymentDto } from './dto/create-payable-payment.dto';
 import { CreateBatchPaymentDto } from './dto/create-batch-payment.dto';
+import { CreateMultiReceivablePaymentDto } from './dto/create-multi-receivable-payment.dto';
+import { CreateMultiPayablePaymentDto } from './dto/create-multi-payable-payment.dto';
 import {
   QueryReceivablePaymentDto,
   QueryPayablePaymentDto,
@@ -48,6 +50,23 @@ export class PaymentsController {
   @Get('receivables/outstanding')
   async getOutstandingSaleInvoices(@Query() query: QueryOutstandingInvoicesDto) {
     return this.paymentsService.getOutstandingSaleInvoices(query);
+  }
+
+  // ------------------------------------------------------------------
+  // POST /api/payments/receivables/multi — pay multiple sale invoices
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin, UserRole.cashier)
+  @Post('receivables/multi')
+  @HttpCode(HttpStatus.CREATED)
+  async createMultiReceivablePayment(
+    @Body() dto: CreateMultiReceivablePaymentDto,
+    @CurrentUser('fullName') operator: string,
+  ) {
+    const result = await this.paymentsService.payReceivableMulti(dto, operator);
+    return {
+      message: `Pembayaran piutang multi-faktur berhasil — ${result.payments.length} faktur terbayar`,
+      data: result,
+    };
   }
 
   // ------------------------------------------------------------------
@@ -109,6 +128,23 @@ export class PaymentsController {
     @Query() query: QueryOutstandingInvoicesDto,
   ) {
     return this.paymentsService.getOutstandingPurchaseInvoices(query);
+  }
+
+  // ------------------------------------------------------------------
+  // POST /api/payments/payables/multi — pay multiple purchase invoices
+  // ------------------------------------------------------------------
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Post('payables/multi')
+  @HttpCode(HttpStatus.CREATED)
+  async createMultiPayablePayment(
+    @Body() dto: CreateMultiPayablePaymentDto,
+    @CurrentUser('fullName') operator: string,
+  ) {
+    const result = await this.paymentsService.payPayableMulti(dto, operator);
+    return {
+      message: `Pembayaran hutang multi-faktur berhasil — ${result.payments.length} faktur terbayar`,
+      data: result,
+    };
   }
 
   // ------------------------------------------------------------------

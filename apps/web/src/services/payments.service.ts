@@ -72,7 +72,16 @@ export const paymentsService = {
   },
 
   async payReceivable(
-    data: { saleHeaderId: string; paymentDate: string; amount: number; notes?: string },
+    data: {
+      saleHeaderId: string;
+      paymentDate: string;
+      amount: number;
+      notes?: string;
+      paymentMethod?: string;
+      bankName?: string;
+      giroNumber?: string;
+      giroDueDate?: string;
+    },
     token?: string,
   ): Promise<{ data: ArPayment; isFullyPaid: boolean }> {
     const res = await apiClient.post<{ message: string; data: ArPayment & { isFullyPaid: boolean } }>(
@@ -108,7 +117,16 @@ export const paymentsService = {
   },
 
   async payPayable(
-    data: { purchaseHeaderId: string; paymentDate: string; amount: number; notes?: string },
+    data: {
+      purchaseHeaderId: string;
+      paymentDate: string;
+      amount: number;
+      notes?: string;
+      paymentMethod?: string;
+      bankName?: string;
+      giroNumber?: string;
+      giroDueDate?: string;
+    },
     token?: string,
   ): Promise<{ data: ApPayment; isFullyPaid: boolean }> {
     const res = await apiClient.post<{ message: string; data: ApPayment & { isFullyPaid: boolean } }>(
@@ -117,6 +135,53 @@ export const paymentsService = {
       { token },
     );
     return { data: res.data, isFullyPaid: res.data.isFullyPaid };
+  },
+
+  // Multi-Invoice Payments
+  async payReceivableMulti(
+    data: {
+      paymentDate: string;
+      paymentMethod?: string;
+      bankName?: string;
+      allocations: Array<{ saleHeaderId: string; amount: number }>;
+    },
+    token?: string,
+  ) {
+    const res = await apiClient.post<{ message: string; data: any }>(
+      '/payments/receivables/multi',
+      data,
+      { token },
+    );
+    return res.data;
+  },
+
+  async payPayableMulti(
+    data: {
+      paymentDate: string;
+      paymentMethod?: string;
+      bankName?: string;
+      allocations: Array<{ purchaseHeaderId: string; amount: number }>;
+    },
+    token?: string,
+  ) {
+    const res = await apiClient.post<{ message: string; data: any }>(
+      '/payments/payables/multi',
+      data,
+      { token },
+    );
+    return res.data;
+  },
+
+  async batchSettleReceivables(
+    data: { customerId: string; paymentDate: string },
+    token?: string,
+  ) {
+    const res = await apiClient.post<{ message: string; data: any }>(
+      '/payments/receivables/batch',
+      data,
+      { token },
+    );
+    return res.data;
   },
 
   // Giro

@@ -242,6 +242,47 @@ export class ReportsService {
   }
 
   // ====================================================================
+  // 4b. GET /api/reports/sales/by-salesman?detail=true
+  // Phase 13 Fix 13: Product-level detail by salesman
+  // ====================================================================
+  async salesBySalesmanDetailed(dto: ReportFilterDto, isAdmin: boolean) {
+    const results = await this.prisma.$queryRaw<any[]>`
+      SELECT sh.salesman_id, s.code as salesman_code, s.name as salesman_name,
+             sd.product_id, p.code as product_code, p.name as product_name,
+             SUM(sd.quantity) as total_qty,
+             SUM(sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) as total_sales,
+             SUM((sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) - (sd.cost_price * sd.quantity)) as total_profit
+      FROM sale_details sd
+      JOIN sale_headers sh ON sh.id = sd.sale_header_id
+      LEFT JOIN salesman s ON s.id = sh.salesman_id
+      JOIN products p ON p.id = sd.product_id
+      WHERE 1=1
+        ${dto.dateFrom ? Prisma.sql`AND sh.sale_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
+        ${dto.dateTo ? Prisma.sql`AND sh.sale_date <= ${new Date(dto.dateTo)}::date` : Prisma.empty}
+        ${dto.salesmanId ? Prisma.sql`AND sh.salesman_id = ${dto.salesmanId}::uuid` : Prisma.empty}
+      GROUP BY sh.salesman_id, s.code, s.name, sd.product_id, p.code, p.name
+      ORDER BY s.name ASC, total_sales DESC
+    `;
+
+    return {
+      data: results.map((r) => {
+        const row: any = {
+          salesmanId: r.salesman_id,
+          salesmanCode: r.salesman_code,
+          salesmanName: r.salesman_name,
+          productId: r.product_id,
+          productCode: r.product_code,
+          productName: r.product_name,
+          totalQty: Number(r.total_qty),
+          totalSales: Number(r.total_sales),
+        };
+        if (isAdmin) row.totalProfit = Number(r.total_profit);
+        return row;
+      }),
+    };
+  }
+
+  // ====================================================================
   // 5. GET /api/reports/sales/by-category
   // VB6: RsAdo4 + RsAdo9 — sales by product category or customer category
   // ====================================================================
@@ -316,7 +357,8 @@ export class ReportsService {
              SUM(sh.total) as total_sales,
              SUM(CASE WHEN sh.payment_type = 'tunai' THEN sh.total ELSE 0 END) as cash_sales,
              SUM(CASE WHEN sh.payment_type = 'kredit' THEN sh.total ELSE 0 END) as kredit_sales,
-             SUM(CASE WHEN sh.payment_type IN ('credit_card', 'debit_card', 'transfer') THEN sh.total ELSE 0 END) as card_sales
+             SUM(CASE WHEN sh.payment_type IN ('credit_card', 'debit_card') THEN sh.total ELSE 0 END) as card_sales,
+             SUM(CASE WHEN sh.payment_type = 'transfer' THEN sh.total ELSE 0 END) as transfer_sales
       FROM sale_headers sh
       WHERE 1=1
         ${dto.dateFrom ? Prisma.sql`AND sh.sale_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
@@ -373,6 +415,7 @@ export class ReportsService {
           cashSales: Number(r.cash_sales),
           kreditSales: Number(r.kredit_sales),
           cardSales: Number(r.card_sales),
+          transferSales: Number(r.transfer_sales),
           expenses,
         };
         if (isAdmin) {
@@ -1023,6 +1066,443 @@ export class ReportsService {
       })),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
+  }
+
+  // ====================================================================
+  // 18. GET /api/reports/ar-aging
+  // P1-14: AR Aging Report — receivables bucketed by days outstanding
+  // ====================================================================
+  async arAging() {
+    const results = await this.prisma.$queryRaw<any[]>`
+      SELECT sh.id, sh.invoice_number, sh.sale_date, sh.due_date, sh.total, sh.total_paid,
+             c.id as customer_id, c.code as customer_code, c.name as customer_name,
+             (sh.total - sh.total_paid) as outstanding,
+             EXTRACT(DAY FROM NOW() - sh.sale_date) as days_outstanding
+      FROM sale_headers sh
+      LEFT JOIN customers c ON c.id = sh.customer_id
+      WHERE sh.settlement = 'belum_lunas'
+      ORDER BY sh.sale_date ASC
+    `;
+
+    const buckets = {
+      current: [] as any[],
+      days30: [] as any[],
+      days60: [] as any[],
+      days90: [] as any[],
+      over90: [] as any[],
+    };
+
+    for (const r of results) {
+      const item = {
+        invoiceNumber: r.invoice_number,
+        saleDate: r.sale_date,
+        dueDate: r.due_date,
+        total: Number(r.total),
+        totalPaid: Number(r.total_paid),
+        outstanding: Number(r.outstanding),
+        daysOutstanding: Number(r.days_outstanding),
+        customerCode: r.customer_code,
+        customerName: r.customer_name,
+      };
+      const days = Number(r.days_outstanding);
+      if (days <= 30) buckets.current.push(item);
+      else if (days <= 60) buckets.days30.push(item);
+      else if (days <= 90) buckets.days60.push(item);
+      else if (days <= 120) buckets.days90.push(item);
+      else buckets.over90.push(item);
+    }
+
+    return {
+      buckets,
+      summary: {
+        current: buckets.current.reduce((s, i) => s + i.outstanding, 0),
+        days30: buckets.days30.reduce((s, i) => s + i.outstanding, 0),
+        days60: buckets.days60.reduce((s, i) => s + i.outstanding, 0),
+        days90: buckets.days90.reduce((s, i) => s + i.outstanding, 0),
+        over90: buckets.over90.reduce((s, i) => s + i.outstanding, 0),
+      },
+    };
+  }
+
+  // ====================================================================
+  // 19. GET /api/reports/ap-aging
+  // P1-15: AP Aging Report — payables bucketed by days outstanding
+  // ====================================================================
+  async apAging() {
+    const results = await this.prisma.$queryRaw<any[]>`
+      SELECT ph.id, ph.invoice_number, ph.purchase_date, ph.due_date, ph.total, ph.down_payment,
+             s.id as supplier_id, s.code as supplier_code, s.name as supplier_name,
+             COALESCE((SELECT SUM(pp.amount) FROM payable_payments pp WHERE pp.purchase_header_id = ph.id), 0) as total_paid,
+             (ph.total - ph.down_payment - COALESCE((SELECT SUM(pp.amount) FROM payable_payments pp WHERE pp.purchase_header_id = ph.id), 0)) as outstanding,
+             EXTRACT(DAY FROM NOW() - ph.purchase_date) as days_outstanding
+      FROM purchase_headers ph
+      LEFT JOIN suppliers s ON s.id = ph.supplier_id
+      WHERE ph.settlement = 'belum_lunas'
+      ORDER BY ph.purchase_date ASC
+    `;
+
+    const buckets = {
+      current: [] as any[],
+      days30: [] as any[],
+      days60: [] as any[],
+      days90: [] as any[],
+      over90: [] as any[],
+    };
+
+    for (const r of results) {
+      const item = {
+        invoiceNumber: r.invoice_number,
+        purchaseDate: r.purchase_date,
+        dueDate: r.due_date,
+        total: Number(r.total),
+        downPayment: Number(r.down_payment),
+        totalPaid: Number(r.total_paid),
+        outstanding: Number(r.outstanding),
+        daysOutstanding: Number(r.days_outstanding),
+        supplierCode: r.supplier_code,
+        supplierName: r.supplier_name,
+      };
+      const days = Number(r.days_outstanding);
+      if (days <= 30) buckets.current.push(item);
+      else if (days <= 60) buckets.days30.push(item);
+      else if (days <= 90) buckets.days60.push(item);
+      else if (days <= 120) buckets.days90.push(item);
+      else buckets.over90.push(item);
+    }
+
+    return {
+      buckets,
+      summary: {
+        current: buckets.current.reduce((s, i) => s + i.outstanding, 0),
+        days30: buckets.days30.reduce((s, i) => s + i.outstanding, 0),
+        days60: buckets.days60.reduce((s, i) => s + i.outstanding, 0),
+        days90: buckets.days90.reduce((s, i) => s + i.outstanding, 0),
+        over90: buckets.over90.reduce((s, i) => s + i.outstanding, 0),
+      },
+    };
+  }
+
+  // ====================================================================
+  // 20. GET /api/reports/stock-card
+  // P1-16: Stock Card Report — movement history per product
+  // ====================================================================
+  async stockCard(productId: string, dateFrom?: string, dateTo?: string) {
+    // Purchases (incoming stock)
+    const purchases = await this.prisma.$queryRaw<any[]>`
+      SELECT pd.purchase_date as date, 'purchase' as type, ph.invoice_number as reference,
+             pd.quantity as qty_in, 0 as qty_out, pd.purchase_price as unit_price
+      FROM purchase_details pd
+      JOIN purchase_headers ph ON ph.id = pd.purchase_header_id
+      WHERE pd.product_id = ${productId}::uuid
+        ${dateFrom ? Prisma.sql`AND pd.purchase_date >= ${new Date(dateFrom)}::date` : Prisma.empty}
+        ${dateTo ? Prisma.sql`AND pd.purchase_date <= ${new Date(dateTo)}::date` : Prisma.empty}
+    `;
+
+    // Sales (outgoing stock)
+    const sales = await this.prisma.$queryRaw<any[]>`
+      SELECT sh.sale_date as date, 'sale' as type, sh.invoice_number as reference,
+             0 as qty_in, sd.quantity as qty_out, sd.sell_price as unit_price
+      FROM sale_details sd
+      JOIN sale_headers sh ON sh.id = sd.sale_header_id
+      WHERE sd.product_id = ${productId}::uuid
+        ${dateFrom ? Prisma.sql`AND sh.sale_date >= ${new Date(dateFrom)}::date` : Prisma.empty}
+        ${dateTo ? Prisma.sql`AND sh.sale_date <= ${new Date(dateTo)}::date` : Prisma.empty}
+    `;
+
+    // Merge and sort chronologically
+    const movements = [...purchases, ...sales]
+      .map((m) => ({
+        date: m.date,
+        type: m.type,
+        reference: m.reference,
+        qtyIn: Number(m.qty_in),
+        qtyOut: Number(m.qty_out),
+        unitPrice: Number(m.unit_price),
+      }))
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+    // Calculate running balance
+    let balance = 0;
+    const data = movements.map((m) => {
+      balance += m.qtyIn - m.qtyOut;
+      return { ...m, balance };
+    });
+
+    return { productId, data };
+  }
+
+  // ====================================================================
+  // Voided Invoices Report (P1-GAP-05)
+  // ====================================================================
+  async voidedInvoices(from?: string, to?: string) {
+    const where: any = {};
+
+    if (from || to) {
+      where.cancelledAt = {};
+      if (from) where.cancelledAt.gte = new Date(from);
+      if (to) {
+        const toDate = new Date(to);
+        toDate.setHours(23, 59, 59, 999);
+        where.cancelledAt.lte = toDate;
+      }
+    }
+
+    const data = await this.prisma.invoiceCancellation.findMany({
+      where,
+      include: {
+        saleHeader: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            saleDate: true,
+            total: true,
+            customer: { select: { code: true, name: true } },
+          },
+        },
+      },
+      orderBy: { cancelledAt: 'desc' },
+    });
+
+    return {
+      data: data.map((c) => ({
+        id: c.id,
+        cancellationNo: c.cancellationNo,
+        saleHeaderId: c.saleHeaderId,
+        invoiceNumber: c.saleHeader.invoiceNumber,
+        saleDate: c.saleHeader.saleDate,
+        total: c.saleHeader.total,
+        customerCode: c.saleHeader.customer?.code ?? 'UMUM',
+        customerName: c.saleHeader.customer?.name ?? 'UMUM',
+        reason: c.reason,
+        operator: c.operator,
+        cancelledAt: c.cancelledAt,
+      })),
+    };
+  }
+
+  // ====================================================================
+  // 22. GET /api/reports/tax/pkp
+  // PKP Tax Report — sales where supplier of FIFO batch has isPkp=true
+  // ====================================================================
+  async taxPkp(dto: ReportFilterDto) {
+    const results = await this.prisma.$queryRaw<any[]>`
+      SELECT sh.invoice_number, sh.sale_date,
+             c.code as customer_code, c.name as customer_name,
+             p.code as product_code, p.name as product_name,
+             sd.quantity as qty, sd.sell_price, sd.cost_price, sd.discount_pct,
+             pd.tax_pct,
+             (sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) as dpp,
+             (sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) * pd.tax_pct / 100 as ppn,
+             (sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) * (1 + pd.tax_pct / 100) as total
+      FROM sale_details sd
+      JOIN sale_headers sh ON sh.id = sd.sale_header_id
+      LEFT JOIN customers c ON c.id = sh.customer_id
+      JOIN products p ON p.id = sd.product_id
+      JOIN purchase_details pd ON pd.id = sd.purchase_detail_id
+      JOIN purchase_headers ph ON ph.id = pd.purchase_header_id
+      JOIN suppliers s ON s.id = ph.supplier_id
+      WHERE s.is_pkp = true
+        ${dto.dateFrom ? Prisma.sql`AND sh.sale_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
+        ${dto.dateTo ? Prisma.sql`AND sh.sale_date <= ${new Date(dto.dateTo)}::date` : Prisma.empty}
+      ORDER BY sh.sale_date ASC, sh.invoice_number ASC
+    `;
+
+    return {
+      data: results.map((r) => ({
+        invoiceNumber: r.invoice_number,
+        saleDate: r.sale_date,
+        customerCode: r.customer_code,
+        customerName: r.customer_name,
+        productCode: r.product_code,
+        productName: r.product_name,
+        qty: Number(r.qty),
+        sellPrice: Number(r.sell_price),
+        costPrice: Number(r.cost_price),
+        dpp: Number(r.dpp),
+        ppn: Number(r.ppn),
+        total: Number(r.total),
+      })),
+    };
+  }
+
+  // ====================================================================
+  // 23. GET /api/reports/sales/customer-product
+  // Customer x Product cross report
+  // ====================================================================
+  async salesCustomerProduct(dto: ReportFilterDto) {
+    const results = await this.prisma.$queryRaw<any[]>`
+      SELECT sh.customer_id, c.code as customer_code, c.name as customer_name,
+             sd.product_id, p.code as product_code, p.name as product_name,
+             SUM(sd.quantity) as total_qty,
+             SUM(sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) as total_sales
+      FROM sale_details sd
+      JOIN sale_headers sh ON sh.id = sd.sale_header_id
+      LEFT JOIN customers c ON c.id = sh.customer_id
+      JOIN products p ON p.id = sd.product_id
+      WHERE 1=1
+        ${dto.dateFrom ? Prisma.sql`AND sh.sale_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
+        ${dto.dateTo ? Prisma.sql`AND sh.sale_date <= ${new Date(dto.dateTo)}::date` : Prisma.empty}
+      GROUP BY sh.customer_id, c.code, c.name, sd.product_id, p.code, p.name
+      ORDER BY c.name ASC, total_sales DESC
+    `;
+
+    return {
+      data: results.map((r) => ({
+        customerId: r.customer_id,
+        customerCode: r.customer_code,
+        customerName: r.customer_name,
+        productId: r.product_id,
+        productCode: r.product_code,
+        productName: r.product_name,
+        totalQty: Number(r.total_qty),
+        totalSales: Number(r.total_sales),
+      })),
+    };
+  }
+
+  // ====================================================================
+  // 24. GET /api/reports/inventory/transfers
+  // Stock transfer report with 3 view modes
+  // ====================================================================
+  async inventoryTransfers(dto: ReportFilterDto) {
+    const view = dto.view ?? 'summary';
+
+    if (view === 'detail') {
+      const results = await this.prisma.$queryRaw<any[]>`
+        SELECT th.id as transfer_id, th.transfer_number, th.transfer_date, th.destination, th.status,
+               td.id as detail_id, p.code as product_code, p.name as product_name, p.unit,
+               td.quantity, td.purchase_price, td.sell_price
+        FROM transfer_details td
+        JOIN transfer_headers th ON th.id = td.transfer_header_id
+        JOIN products p ON p.id = td.product_id
+        WHERE 1=1
+          ${dto.dateFrom ? Prisma.sql`AND th.transfer_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
+          ${dto.dateTo ? Prisma.sql`AND th.transfer_date <= ${new Date(dto.dateTo)}::date` : Prisma.empty}
+        ORDER BY th.transfer_date ASC, th.transfer_number ASC
+      `;
+
+      return {
+        data: results.map((r) => ({
+          transferId: r.transfer_id,
+          transferNumber: r.transfer_number,
+          transferDate: r.transfer_date,
+          destination: r.destination,
+          status: r.status,
+          productCode: r.product_code,
+          productName: r.product_name,
+          unit: r.unit,
+          quantity: Number(r.quantity),
+          purchasePrice: Number(r.purchase_price),
+          sellPrice: Number(r.sell_price),
+        })),
+      };
+    }
+
+    if (view === 'by-product') {
+      const results = await this.prisma.$queryRaw<any[]>`
+        SELECT td.product_id, p.code as product_code, p.name as product_name, p.unit,
+               SUM(td.quantity) as total_qty,
+               SUM(td.quantity * td.purchase_price) as total_value
+        FROM transfer_details td
+        JOIN transfer_headers th ON th.id = td.transfer_header_id
+        JOIN products p ON p.id = td.product_id
+        WHERE 1=1
+          ${dto.dateFrom ? Prisma.sql`AND th.transfer_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
+          ${dto.dateTo ? Prisma.sql`AND th.transfer_date <= ${new Date(dto.dateTo)}::date` : Prisma.empty}
+        GROUP BY td.product_id, p.code, p.name, p.unit
+        ORDER BY total_value DESC
+      `;
+
+      return {
+        data: results.map((r) => ({
+          productId: r.product_id,
+          productCode: r.product_code,
+          productName: r.product_name,
+          unit: r.unit,
+          totalQty: Number(r.total_qty),
+          totalValue: Number(r.total_value),
+        })),
+      };
+    }
+
+    // Default: summary view — per-transfer header
+    const results = await this.prisma.$queryRaw<any[]>`
+      SELECT th.id, th.transfer_number, th.transfer_date, th.destination, th.status, th.operator,
+             th.total_value,
+             COUNT(td.id)::int as total_items
+      FROM transfer_headers th
+      LEFT JOIN transfer_details td ON td.transfer_header_id = th.id
+      WHERE 1=1
+        ${dto.dateFrom ? Prisma.sql`AND th.transfer_date >= ${new Date(dto.dateFrom)}::date` : Prisma.empty}
+        ${dto.dateTo ? Prisma.sql`AND th.transfer_date <= ${new Date(dto.dateTo)}::date` : Prisma.empty}
+      GROUP BY th.id, th.transfer_number, th.transfer_date, th.destination, th.status, th.operator, th.total_value
+      ORDER BY th.transfer_date ASC
+    `;
+
+    return {
+      data: results.map((r) => ({
+        id: r.id,
+        transferNumber: r.transfer_number,
+        transferDate: r.transfer_date,
+        destination: r.destination,
+        status: r.status,
+        operator: r.operator,
+        totalValue: Number(r.total_value),
+        totalItems: Number(r.total_items),
+      })),
+    };
+  }
+
+  // ====================================================================
+  // 25. GET /api/reports/finance/profit-loss-annual
+  // Annual P&L — 12-month breakdown for a given year
+  // ====================================================================
+  async financeProfitLossAnnual(year: number) {
+    const months: any[] = [];
+    const totals = { sales: 0, purchases: 0, expenses: 0, grossProfit: 0, netProfit: 0 };
+
+    for (let month = 1; month <= 12; month++) {
+      const startDate = new Date(year, month - 1, 1);
+      const endDate = new Date(year, month, 0); // last day of month
+
+      // Sales revenue
+      const salesData = await this.prisma.$queryRaw<[{ revenue: string | null }]>`
+        SELECT SUM(sd.sell_price * sd.quantity * (1 - sd.discount_pct / 100)) as revenue
+        FROM sale_details sd
+        JOIN sale_headers sh ON sh.id = sd.sale_header_id
+        WHERE sh.sale_date >= ${startDate}::date AND sh.sale_date <= ${endDate}::date
+      `;
+
+      // Purchase cost
+      const purchaseData = await this.prisma.$queryRaw<[{ cost: string | null }]>`
+        SELECT SUM(pd.purchase_price * pd.quantity) as cost
+        FROM purchase_details pd
+        JOIN purchase_headers ph ON ph.id = pd.purchase_header_id
+        WHERE ph.purchase_date >= ${startDate}::date AND ph.purchase_date <= ${endDate}::date
+      `;
+
+      // Expenses
+      const expenseData = await this.prisma.$queryRaw<[{ total: string | null }]>`
+        SELECT SUM(amount) as total
+        FROM operational_expenses
+        WHERE expense_date >= ${startDate}::date AND expense_date <= ${endDate}::date
+      `;
+
+      const sales = Number(salesData[0]?.revenue ?? 0);
+      const purchases = Number(purchaseData[0]?.cost ?? 0);
+      const expenses = Number(expenseData[0]?.total ?? 0);
+      const grossProfit = sales - purchases;
+      const netProfit = grossProfit - expenses;
+
+      months.push({ month, sales, purchases, expenses, grossProfit, netProfit });
+      totals.sales += sales;
+      totals.purchases += purchases;
+      totals.expenses += expenses;
+      totals.grossProfit += grossProfit;
+      totals.netProfit += netProfit;
+    }
+
+    return { year, months, totals };
   }
 
   // ====================================================================

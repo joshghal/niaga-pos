@@ -2,7 +2,7 @@
 
 import { useState, useRef } from 'react';
 import { toast } from 'sonner';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Lock } from 'lucide-react';
 import { usePosStore } from '@/hooks/use-pos-store';
 import { useAuthStore } from '@/hooks/use-auth';
 import { productsService } from '@/services/products.service';
@@ -44,6 +44,9 @@ export function PosGrid() {
       if (product.stockActual <= 0) {
         toast.warning('Stok barang kosong!');
       }
+      const packInfo = product.packQuantity && product.packQuantity > 1
+        ? `1 ${product.unit} = ${product.packQuantity} Pcs`
+        : undefined;
       addItem({
         productId: product.id,
         code: product.code,
@@ -54,6 +57,8 @@ export function PosGrid() {
         stockActual: product.stockActual,
         qty,
         taxPct: product.taxRate ?? 0,
+        packInfo,
+        isPriceLocked: product.isPriceLocked,
       });
       setBarcode('');
     } catch {
@@ -110,7 +115,12 @@ export function PosGrid() {
                 <TableRow key={item.productId}>
                   <TableCell>{idx + 1}</TableCell>
                   <TableCell className="font-mono">{item.code}</TableCell>
-                  <TableCell>{item.name}</TableCell>
+                  <TableCell>
+                    <div>{item.name}</div>
+                    {item.packInfo && (
+                      <div className="text-xs text-muted-foreground">{item.packInfo}</div>
+                    )}
+                  </TableCell>
                   <TableCell>{item.unit}</TableCell>
                   <TableCell className="text-right">
                     <Input
@@ -122,7 +132,10 @@ export function PosGrid() {
                     />
                   </TableCell>
                   <TableCell className="text-right font-mono">
-                    {formatNumber(item.sellPrice)}
+                    <div className="flex items-center justify-end gap-1">
+                      {item.isPriceLocked && <Lock className="h-3 w-3 text-muted-foreground" />}
+                      <span>{formatNumber(item.sellPrice)}</span>
+                    </div>
                   </TableCell>
                   <TableCell className="text-right">
                     <Input

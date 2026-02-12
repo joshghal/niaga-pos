@@ -14,6 +14,7 @@ const API_URL = 'http://localhost:3001';
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => '/purchases/new',
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 describe('New Purchase Page', () => {
@@ -148,7 +149,7 @@ describe('New Purchase Page', () => {
 
   it('renders invoice number input', () => {
     renderWithProviders(<NewPurchasePage />);
-    expect(screen.getByPlaceholderText(/no\. faktur/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/^no\. faktur \(opsional\)$/i)).toBeInTheDocument();
   });
 
   it('renders konversi payment option', () => {
@@ -163,5 +164,21 @@ describe('New Purchase Page', () => {
     await user.click(screen.getByLabelText('Kredit'));
 
     expect(screen.getByPlaceholderText(/jatuh tempo/i)).toBeInTheDocument();
+  });
+
+  // P0-7: Purchase checkboxes
+  it('should render Potong Kas checkbox', () => {
+    renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByText('Potong Kas')).toBeInTheDocument();
+  });
+
+  it('should render Validasi checkbox', () => {
+    renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByText('Validasi')).toBeInTheDocument();
+  });
+
+  it('should render tax invoice number input', () => {
+    renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByPlaceholderText(/no.*faktur pajak/i)).toBeInTheDocument();
   });
 });

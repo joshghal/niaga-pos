@@ -22,6 +22,10 @@ import { CategoriesModule } from './modules/categories/categories.module';
 import { ShipmentsModule } from './modules/shipments/shipments.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { ReorderModule } from './modules/reorder/reorder.module';
+import { UsersModule } from './modules/users/users.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { PromotionsModule } from './modules/promotions/promotions.module';
+import { PurchaseOrdersModule } from './modules/purchase-orders/purchase-orders.module';
 
 @Module({
   imports: [
@@ -63,6 +67,10 @@ import { ReorderModule } from './modules/reorder/reorder.module';
     ShipmentsModule,
     ReportsModule,
     ReorderModule,
+    UsersModule,
+    DashboardModule,
+    PromotionsModule,
+    PurchaseOrdersModule,
   ],
   providers: [
     // ── Global guards (order matters: throttle -> auth -> roles) ─────

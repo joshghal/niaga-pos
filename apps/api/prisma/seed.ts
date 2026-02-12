@@ -3,7 +3,7 @@
 // Populates realistic Indonesian POS test data
 // ============================================================================
 
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../src/generated/prisma';
 import * as bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
@@ -40,6 +40,8 @@ export async function seed() {
     await tx.distributionHeader.deleteMany();
     await tx.stockOpnameRecord.deleteMany();
     await tx.promotion.deleteMany();
+    await tx.purchaseOrderDetail.deleteMany();
+    await tx.purchaseOrder.deleteMany();
     await tx.product.deleteMany();
     await tx.category.deleteMany();
 
@@ -465,7 +467,7 @@ export async function seed() {
       tx.setting.create({
         data: {
           key: 'ppn_enabled',
-          value: 'true',
+          value: 'false',
           category: 'tax',
           valueType: 'boolean',
         },
@@ -883,6 +885,428 @@ export async function seed() {
           description: 'Default metode pembayaran saat buat penjualan baru',
         },
       }),
+      // Phase 9 Batch D: Additional VB6 settings from Frmlogin.frm L246-500
+      tx.setting.upsert({
+        where: { key: 'lock_harga_jual' },
+        update: {},
+        create: {
+          key: 'lock_harga_jual',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bLockHrg — Larang edit harga jual saat penjualan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'minimum_margin' },
+        update: {},
+        create: {
+          key: 'minimum_margin',
+          value: '5',
+          category: 'purchases',
+          valueType: 'number',
+          description: 'VB6 — Margin minimum (%) untuk warning',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'limit_kredit_enabled' },
+        update: {},
+        create: {
+          key: 'limit_kredit_enabled',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bLimitKredit — Aktifkan batas kredit pelanggan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'auto_purchase_number' },
+        update: {},
+        create: {
+          key: 'auto_purchase_number',
+          value: 'true',
+          category: 'purchases',
+          valueType: 'boolean',
+          description: 'VB6 bAutoBeli — Auto-generate nomor faktur beli',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'modal_visible' },
+        update: {},
+        create: {
+          key: 'modal_visible',
+          value: 'false',
+          category: 'reports',
+          valueType: 'boolean',
+          description: 'VB6 bModalVisible — Tampilkan modal di POS',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'komisi_enabled' },
+        update: {},
+        create: {
+          key: 'komisi_enabled',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 bKomisi — Aktifkan perhitungan komisi',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'max_backdate_days' },
+        update: {},
+        create: {
+          key: 'max_backdate_days',
+          value: '3650',
+          category: 'general',
+          valueType: 'number',
+          description: 'Maksimal hari mundur tanggal transaksi',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'idle_timeout_minutes' },
+        update: {},
+        create: {
+          key: 'idle_timeout_minutes',
+          value: '15',
+          category: 'general',
+          valueType: 'number',
+          description: 'VB6 — Timeout idle session (menit)',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_giro_payment' },
+        update: {},
+        create: {
+          key: 'enable_giro_payment',
+          value: 'true',
+          category: 'payments',
+          valueType: 'boolean',
+          description: 'VB6 — Aktifkan pembayaran via giro',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_transfer_payment' },
+        update: {},
+        create: {
+          key: 'enable_transfer_payment',
+          value: 'true',
+          category: 'payments',
+          valueType: 'boolean',
+          description: 'VB6 — Aktifkan pembayaran transfer bank',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_card_payment' },
+        update: {},
+        create: {
+          key: 'enable_card_payment',
+          value: 'true',
+          category: 'payments',
+          valueType: 'boolean',
+          description: 'VB6 — Aktifkan pembayaran kartu kredit/debit',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'print_copies' },
+        update: {},
+        create: {
+          key: 'print_copies',
+          value: '1',
+          category: 'printer',
+          valueType: 'number',
+          description: 'VB6 — Jumlah copy cetak faktur',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_surat_jalan' },
+        update: {},
+        create: {
+          key: 'enable_surat_jalan',
+          value: 'true',
+          category: 'printer',
+          valueType: 'boolean',
+          description: 'VB6 bSJ — Cetak surat jalan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'show_barcode_on_invoice' },
+        update: {},
+        create: {
+          key: 'show_barcode_on_invoice',
+          value: 'false',
+          category: 'printer',
+          valueType: 'boolean',
+          description: 'VB6 — Tampilkan barcode di faktur',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'rounding_method' },
+        update: {},
+        create: {
+          key: 'rounding_method',
+          value: 'nearest',
+          category: 'general',
+          valueType: 'string',
+          description: 'VB6 — Metode pembulatan (nearest/floor/ceil)',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'min_stock_alert' },
+        update: {},
+        create: {
+          key: 'min_stock_alert',
+          value: '10',
+          category: 'inventory',
+          valueType: 'number',
+          description: 'VB6 — Batas stok minimum untuk alert',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_multi_warehouse' },
+        update: {},
+        create: {
+          key: 'enable_multi_warehouse',
+          value: 'false',
+          category: 'inventory',
+          valueType: 'boolean',
+          description: 'VB6 — Aktifkan multi gudang',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_salesman_filter' },
+        update: {},
+        create: {
+          key: 'enable_salesman_filter',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 — Filter penjualan per salesman',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'page_size' },
+        update: {},
+        create: {
+          key: 'page_size',
+          value: '20',
+          category: 'general',
+          valueType: 'number',
+          description: 'VB6 Page.txt — Jumlah baris per halaman',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'linefeed_count' },
+        update: {},
+        create: {
+          key: 'linefeed_count',
+          value: '3',
+          category: 'printer',
+          valueType: 'number',
+          description: 'VB6 Linefeed.txt — Jumlah line feed setelah cetak',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'receipt_header' },
+        update: {},
+        create: {
+          key: 'receipt_header',
+          value: '',
+          category: 'printer',
+          valueType: 'string',
+          description: 'VB6 INV.txt — Header struk/faktur',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'receipt_footer' },
+        update: {},
+        create: {
+          key: 'receipt_footer',
+          value: 'Terima kasih atas kunjungan Anda',
+          category: 'printer',
+          valueType: 'string',
+          description: 'VB6 INV.txt — Footer struk/faktur',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'show_signature_line' },
+        update: {},
+        create: {
+          key: 'show_signature_line',
+          value: 'true',
+          category: 'printer',
+          valueType: 'boolean',
+          description: 'VB6 INV.txt — Tampilkan garis tanda tangan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_pkp' },
+        update: {},
+        create: {
+          key: 'enable_pkp',
+          value: 'false',
+          category: 'tax',
+          valueType: 'boolean',
+          description: 'VB6 PKP.txt — Pengusaha Kena Pajak mode',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'pkp_name' },
+        update: {},
+        create: {
+          key: 'pkp_name',
+          value: '',
+          category: 'tax',
+          valueType: 'string',
+          description: 'VB6 PKP.txt — Nama PKP',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'pkp_npwp' },
+        update: {},
+        create: {
+          key: 'pkp_npwp',
+          value: '',
+          category: 'tax',
+          valueType: 'string',
+          description: 'VB6 PKP.txt — NPWP PKP',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'auto_consolidate_ar' },
+        update: {},
+        create: {
+          key: 'auto_consolidate_ar',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 — Auto konsolidasi piutang',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'max_discount_pct' },
+        update: {},
+        create: {
+          key: 'max_discount_pct',
+          value: '100',
+          category: 'sales',
+          valueType: 'number',
+          description: 'VB6 — Maksimal diskon (%) yang diizinkan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_stock_check_on_sale' },
+        update: {},
+        create: {
+          key: 'enable_stock_check_on_sale',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 — Cek stok saat penjualan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_purchase_return' },
+        update: {},
+        create: {
+          key: 'enable_purchase_return',
+          value: 'true',
+          category: 'purchases',
+          valueType: 'boolean',
+          description: 'VB6 — Aktifkan retur pembelian',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'enable_sale_return' },
+        update: {},
+        create: {
+          key: 'enable_sale_return',
+          value: 'true',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'VB6 — Aktifkan retur penjualan',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'default_due_days' },
+        update: {},
+        create: {
+          key: 'default_due_days',
+          value: '30',
+          category: 'sales',
+          valueType: 'number',
+          description: 'VB6 — Default hari jatuh tempo kredit',
+        },
+      }),
+      // Phase 13 Fix 10: zero_transaction setting
+      tx.setting.upsert({
+        where: { key: 'zero_transaction' },
+        update: {},
+        create: {
+          key: 'zero_transaction',
+          value: 'false',
+          category: 'sales',
+          valueType: 'boolean',
+          description: 'Allow zero-value transactions',
+        },
+      }),
+      // Phase 13 Fix 28: Receipt settings
+      tx.setting.upsert({
+        where: { key: 'receipt_note_1' },
+        update: {},
+        create: {
+          key: 'receipt_note_1',
+          value: '',
+          category: 'receipt',
+          valueType: 'string',
+          description: 'Catatan bawah struk baris 1',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'receipt_note_2' },
+        update: {},
+        create: {
+          key: 'receipt_note_2',
+          value: '',
+          category: 'receipt',
+          valueType: 'string',
+          description: 'Catatan bawah struk baris 2',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'receipt_show_points' },
+        update: {},
+        create: {
+          key: 'receipt_show_points',
+          value: 'true',
+          category: 'receipt',
+          valueType: 'boolean',
+          description: 'Tampilkan saldo poin di struk',
+        },
+      }),
+      // Phase 14: loyalty + hardware settings
+      tx.setting.upsert({
+        where: { key: 'loyalty_mode' },
+        update: {},
+        create: {
+          key: 'loyalty_mode',
+          value: 'per_item',
+          valueType: 'string',
+          category: 'loyalty',
+          description: 'Mode kalkulasi poin: per_item atau per_transaction',
+        },
+      }),
+      tx.setting.upsert({
+        where: { key: 'scanner_mode' },
+        update: {},
+        create: {
+          key: 'scanner_mode',
+          value: 'keyboard',
+          valueType: 'string',
+          category: 'hardware',
+          description: 'Mode scanner barcode: keyboard atau serial',
+        },
+      }),
     ]);
 
     console.log(`  -> ${settings.length} settings created`);
@@ -987,7 +1411,7 @@ export async function seed() {
     console.log(`  Customers:        3 (1 walk-in, 2 toko)`);
     console.log(`  Suppliers:        2`);
     console.log(`  Salesman:         2 (1 active, 1 inactive)`);
-    console.log(`  Settings:         46`);
+    console.log(`  Settings:         ${settings.length}`);
     console.log(`  Purchases:        2 headers, 2 details (FIFO)`);
     console.log(`  Sales:            1 header`);
     console.log('========================================\n');

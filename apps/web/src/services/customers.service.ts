@@ -14,11 +14,15 @@ export interface Customer {
   categoryId?: number;
   isBranch?: boolean;
   isActive?: boolean;
+  excludePoints?: boolean;
+  points?: string;
+  depositBalance?: string;
   category?: { id: number; name: string };
 }
 
 export interface CustomerDetail extends Customer {
   creditLimit: string;
+  depositBalance?: string;
 }
 
 export interface CustomerTransaction {

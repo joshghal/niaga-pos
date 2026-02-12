@@ -39,4 +39,11 @@ export const suppliersService = {
   async deleteSupplier(id: string, token?: string): Promise<void> {
     await apiClient.delete(`/suppliers/${id}`, undefined, { token });
   },
+
+  async getPurchaseHistory(id: string, params?: { page?: number; limit?: number }, token?: string) {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return apiClient.get<any>(`/suppliers/${id}/purchases?${qs.toString()}`, { token });
+  },
 };

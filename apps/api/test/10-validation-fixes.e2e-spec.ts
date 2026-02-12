@@ -367,9 +367,9 @@ describe('10-validation-fixes', () => {
       expect(Number(res.body.data.commission)).toBe(0);
     });
 
-    it('#B3-04 should ignore header-level discount (item-level only) (DEV-SALE-16)', async () => {
+    it('#B3-04 should apply header-level discount (P0-GAP-08 fix)', async () => {
       // Send a sale with header discount=10 and taxRate=5
-      // These should be IGNORED — total should only reflect item prices
+      // P0-GAP-08: Header discount IS now applied; header tax is still ignored
       const res = await request(server)
         .post('/api/sales')
         .set('Authorization', `Bearer ${tokens.adminToken}`)
@@ -377,14 +377,14 @@ describe('10-validation-fixes', () => {
           saleDate: '2026-02-09',
           paymentType: 'tunai',
           customerId: ids.seededCustomerId,
-          discount: 10,    // header discount — should be ignored
-          taxRate: 5,       // header tax — should be ignored
+          discount: 10,    // header discount — now applied (10% off)
+          taxRate: 5,       // header tax — still ignored
           items: [{ productId: b3ProductId, sellPrice: 10000, quantity: 3 }],
         })
         .expect(201);
 
-      // Total should be 30000 (no header discount/tax applied)
-      expect(Number(res.body.data.total)).toBe(30000);
+      // Subtotal = 30000, header discount 10% => total = 27000
+      expect(Number(res.body.data.total)).toBe(27000);
     });
   });
 

@@ -39,7 +39,12 @@ export const returnsService = {
   },
 
   async createSaleReturn(
-    data: { saleHeaderId: string; items: Array<{ productId: string; quantity: number; reason?: string }> },
+    data: {
+      saleHeaderId?: string;
+      deductPoints?: boolean;
+      returnMode?: 'cash' | 'deposit' | 'points';
+      items: Array<{ productId: string; quantity: number; reason?: string }>
+    },
     token?: string,
   ): Promise<SaleReturn[]> {
     const res = await apiClient.post<{ message: string; data: SaleReturn[] }>('/returns/sales', data, { token });

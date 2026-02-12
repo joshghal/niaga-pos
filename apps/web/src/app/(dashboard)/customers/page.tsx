@@ -30,6 +30,7 @@ const customerSchema = z.object({
   creditLimit: z.string().optional(),
   categoryId: z.number().optional(),
   isBranch: z.boolean().optional(),
+  excludePoints: z.boolean().optional(),
 });
 
 type CustomerFormData = z.infer<typeof customerSchema>;
@@ -60,12 +61,14 @@ export default function CustomersPage() {
       priceType: 1,
       defaultDiscount: 0,
       isBranch: false,
+      excludePoints: false,
     },
   });
 
   const priceType = watch('priceType');
   const categoryId = watch('categoryId');
   const isBranch = watch('isBranch');
+  const excludePoints = watch('excludePoints');
 
   useEffect(() => {
     loadCustomers();
@@ -130,6 +133,7 @@ export default function CustomersPage() {
       defaultDiscount: 0,
       creditLimit: '',
       isBranch: false,
+      excludePoints: false,
     });
   };
 
@@ -146,6 +150,7 @@ export default function CustomersPage() {
       creditLimit: selectedCustomer.creditLimit || '',
       categoryId: selectedCustomer.categoryId,
       isBranch: selectedCustomer.isBranch ?? false,
+      excludePoints: selectedCustomer.excludePoints ?? false,
     });
   };
 
@@ -203,6 +208,7 @@ export default function CustomersPage() {
         creditLimit: customer.creditLimit || '',
         categoryId: customer.categoryId,
         isBranch: customer.isBranch ?? false,
+        excludePoints: customer.excludePoints ?? false,
       });
     }
   };
@@ -245,6 +251,16 @@ export default function CustomersPage() {
       accessorKey: 'outstandingAr',
       header: 'Saldo Piutang',
       cell: ({ row }) => Number(row.original.outstandingAr).toLocaleString('id-ID'),
+    },
+    {
+      accessorKey: 'points',
+      header: 'Poin',
+      cell: ({ row }) => Number(row.original.points || 0).toLocaleString('id-ID'),
+    },
+    {
+      accessorKey: 'depositBalance',
+      header: 'Saldo Deposit',
+      cell: ({ row }) => Number(row.original.depositBalance || 0).toLocaleString('id-ID'),
     },
   ];
 
@@ -443,11 +459,36 @@ export default function CustomersPage() {
                 </Label>
               </div>
 
+              <div className="flex items-center space-x-2">
+                <Checkbox id="excludePoints" checked={excludePoints} onCheckedChange={(checked) => setValue('excludePoints', !!checked)} disabled={mode === 'view'} />
+                <Label htmlFor="excludePoints" className="cursor-pointer">
+                  Kecualikan dari Poin
+                </Label>
+              </div>
+
               {selectedCustomer && (
                 <div className="space-y-1">
                   <Label className="text-muted-foreground">Saldo Piutang</Label>
                   <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
                     Rp {Number(selectedCustomer.outstandingAr).toLocaleString('id-ID')}
+                  </div>
+                </div>
+              )}
+
+              {selectedCustomer && (
+                <div className="space-y-1">
+                  <Label className="text-muted-foreground">Poin</Label>
+                  <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                    {Number(selectedCustomer.points || 0).toLocaleString('id-ID')}
+                  </div>
+                </div>
+              )}
+
+              {selectedCustomer && (
+                <div className="space-y-1">
+                  <Label className="text-muted-foreground">Saldo Deposit</Label>
+                  <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                    Rp {Number(selectedCustomer.depositBalance || 0).toLocaleString('id-ID')}
                   </div>
                 </div>
               )}

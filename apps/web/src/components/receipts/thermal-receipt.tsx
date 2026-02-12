@@ -16,6 +16,7 @@ interface ThermalReceiptProps {
   invoiceNumber: string;
   saleDate: string;
   customerName: string;
+  customerAddress?: string;
   salesmanName?: string;
   paymentType?: string;
   items: ReceiptItem[];
@@ -25,6 +26,9 @@ interface ThermalReceiptProps {
   paidAmount?: number;
   change?: number;
   cashierName?: string;
+  customerPoints?: number;
+  note1?: string;
+  note2?: string;
 }
 
 function formatDate(dateStr: string): string {
@@ -46,6 +50,7 @@ export function ThermalReceipt({
   invoiceNumber,
   saleDate,
   customerName,
+  customerAddress,
   salesmanName,
   paymentType,
   items,
@@ -55,6 +60,9 @@ export function ThermalReceipt({
   paidAmount,
   change,
   cashierName,
+  customerPoints,
+  note1,
+  note2,
 }: ThermalReceiptProps) {
   return (
     <div
@@ -74,6 +82,10 @@ export function ThermalReceipt({
         <div>No: {invoiceNumber}</div>
         <div>Tgl: {formatDate(saleDate)}</div>
         <div>Pelanggan: {customerName}</div>
+        {customerAddress && <div>{customerAddress}</div>}
+        {customerPoints != null && customerPoints > 0 && (
+          <div>Poin: {customerPoints.toLocaleString('id-ID')}</div>
+        )}
         {cashierName && <div>Kasir: {cashierName}</div>}
         {salesmanName && <div>Sales: {salesmanName}</div>}
         {paymentType && <div>Pembayaran: {paymentType.toUpperCase()}</div>}
@@ -137,6 +149,12 @@ export function ThermalReceipt({
       <div style={{ textAlign: 'center', fontStyle: 'italic', fontSize: '11px' }}>
         # {terbilang(Math.floor(grandTotal))} rupiah #
       </div>
+
+      {(note1 || note2) && (
+        <div style={{ borderTop: '1px dashed #000', margin: '4px 0' }} />
+      )}
+      {note1 && <div style={{ fontSize: '11px' }}>{note1}</div>}
+      {note2 && <div style={{ fontSize: '11px' }}>{note2}</div>}
 
       <div style={{ textAlign: 'center', marginTop: '8px', fontSize: '11px' }}>
         Terima kasih atas kunjungan Anda

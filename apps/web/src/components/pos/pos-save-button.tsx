@@ -5,9 +5,11 @@ import { toast } from 'sonner';
 import { PaymentType } from '@kompres/shared';
 import { usePosStore, type PosItem } from '@/hooks/use-pos-store';
 import { useAuthStore } from '@/hooks/use-auth';
-import { salesService } from '@/services/sales.service';
+import { salesService, type CreateSalePayload } from '@/services/sales.service';
 import { settingsService } from '@/services/settings.service';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { PosPaymentDialog } from './pos-payment-dialog';
 import { PosReceiptDialog } from './pos-receipt-dialog';
 
@@ -16,6 +18,7 @@ interface PosSaveButtonProps {
   creditLimit?: number;
   outstandingAr?: number;
   customerName?: string;
+  depositBalance?: number;
 }
 
 interface ReceiptData {
@@ -33,7 +36,7 @@ interface ReceiptData {
   cashierName?: string;
 }
 
-export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName }: PosSaveButtonProps) {
+export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName, depositBalance }: PosSaveButtonProps) {
   const items = usePosStore((s) => s.items);
   const paymentType = usePosStore((s) => s.paymentType);
   const customerId = usePosStore((s) => s.customerId);
@@ -47,6 +50,9 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
   const cardNumber = usePosStore((s) => s.cardNumber);
   const bankName = usePosStore((s) => s.bankName);
   const koreksiSaleId = usePosStore((s) => s.koreksiSaleId);
+  const giroNumber = usePosStore((s) => s.giroNumber);
+  const giroDueDate = usePosStore((s) => s.giroDueDate);
+  const headerDiscount = usePosStore((s) => s.headerDiscount);
   const subtotal = usePosStore((s) => s.getSubtotal());
   const taxTotal = usePosStore((s) => s.getTaxTotal());
   const grandTotal = usePosStore((s) => s.getGrandTotal());
@@ -60,12 +66,17 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null);
   const [companyName, setCompanyName] = useState('');
   const [companyAddress, setCompanyAddress] = useState('');
+  const [useDeposit, setUseDeposit] = useState(false);
+  const [salesmanRequired, setSalesmanRequired] = useState(false);
 
   useEffect(() => {
     if (accessToken) {
       settingsService.getCompanyInfo(accessToken).then((info) => {
         setCompanyName(info.company_name || '');
         setCompanyAddress(info.company_address || '');
+      }).catch(() => {});
+      settingsService.getSetting('salesman_required', accessToken).then((setting) => {
+        setSalesmanRequired(setting.value === 'true');
       }).catch(() => {});
     }
   }, [accessToken]);
@@ -75,6 +86,12 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
 
     if (items.length === 0) {
       setError('Keranjang kosong');
+      return;
+    }
+
+    if (salesmanRequired && !salesmanId) {
+      toast.error('Salesman wajib dipilih');
+      setError('Salesman wajib dipilih');
       return;
     }
 
@@ -89,22 +106,52 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
       creditLimit > 0
     ) {
       const currentOa = outstandingAr ?? 0;
-      if (grandTotal + currentOa > creditLimit) {
+      const dp = downPayment || 0;
+      if ((grandTotal - dp) + currentOa > creditLimit) {
         setError('Melebihi limit kredit pelanggan');
         return;
       }
     }
 
-    if (
-      (paymentType === PaymentType.CREDIT_CARD ||
-        paymentType === PaymentType.DEBIT_CARD) &&
-      !cardNumber?.trim()
-    ) {
-      setError('Nomor kartu wajib diisi');
+    if (paymentType === PaymentType.KREDIT && downPayment >= grandTotal && grandTotal > 0) {
+      toast.error('DP tidak boleh >= total. Gunakan pembayaran tunai.');
+      setError('DP tidak boleh >= total');
       return;
     }
 
+    if (
+      (paymentType === PaymentType.CREDIT_CARD ||
+        paymentType === PaymentType.DEBIT_CARD)
+    ) {
+      if (!cardNumber?.trim()) {
+        setError('Nomor kartu wajib diisi');
+        return;
+      }
+      if (!/^\d{4,}$/.test(cardNumber.trim())) {
+        toast.error('Nomor kartu harus minimal 4 digit angka');
+        setError('Format nomor kartu tidak valid');
+        return;
+      }
+    }
+
+    if (paymentType === 'giro' as any) {
+      if (!giroNumber?.trim()) {
+        setError('Nomor giro wajib diisi');
+        return;
+      }
+      if (!giroDueDate) {
+        setError('Jatuh tempo giro wajib diisi');
+        return;
+      }
+    }
+
     if (paymentType === PaymentType.KREDIT) {
+      // Auto-set dueDate to today + 30 days if not set
+      if (!dueDate) {
+        const defaultDueDate = new Date();
+        defaultDueDate.setDate(defaultDueDate.getDate() + 30);
+        usePosStore.getState().setDueDate(defaultDueDate.toISOString().slice(0, 10));
+      }
       doSave(); // Kredit saves directly (no payment needed)
     } else {
       setShowPayment(true); // All non-kredit need payment dialog
@@ -121,41 +168,40 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
 
     try {
       const isKredit = paymentType === PaymentType.KREDIT;
-      const result = await salesService.createSale(
-        {
-          customerId: customerId || '',
-          salesmanId: salesmanId || undefined,
-          paymentType,
-          downPayment: isKredit ? downPayment : undefined,
-          dueDate: isKredit ? dueDate : undefined,
-          totalPaid: !isKredit ? paidAmount : undefined,
-          taxRate,
-          saleDate,
-          notes,
-          cardNumber,
-          bankName,
-          items: items.map((i) => ({
-            productId: i.productId,
-            quantity: i.qty,
-            sellPrice: isKredit ? i.sellPrice : undefined,
-            discountPct: i.discount,
-            taxPct: i.taxPct || undefined,
-          })),
-        },
-        accessToken || ''
-      );
+      const payload: CreateSalePayload = {
+        customerId: customerId || '',
+        salesmanId: salesmanId || undefined,
+        paymentType,
+        downPayment: isKredit ? downPayment : undefined,
+        dueDate: isKredit ? (dueDate || usePosStore.getState().dueDate) : undefined,
+        totalPaid: !isKredit ? paidAmount : undefined,
+        taxRate,
+        saleDate,
+        notes,
+        cardNumber,
+        bankName,
+        useDeposit: useDeposit || undefined,
+        giroNumber: giroNumber || undefined,
+        giroDueDate: giroDueDate || undefined,
+        discount: headerDiscount || undefined,
+        items: items.map((i) => ({
+          productId: i.productId,
+          quantity: i.qty,
+          sellPrice: isKredit ? i.sellPrice : undefined,
+          discountPct: i.discount,
+          taxPct: i.taxPct || undefined,
+        })),
+      };
+
+      let result;
+      if (koreksiSaleId) {
+        result = await salesService.correctSale(koreksiSaleId, payload, accessToken || '');
+      } else {
+        result = await salesService.createSale(payload, accessToken || '');
+      }
 
       const invoiceNumber = result.data.invoiceNumber;
       toast.success(`Penjualan berhasil: ${invoiceNumber}`);
-
-      // After successful save AND before clear(), cancel original sale if koreksi
-      if (koreksiSaleId) {
-        try {
-          await salesService.cancelSale(koreksiSaleId, `Koreksi: diganti ${invoiceNumber}`, accessToken || '');
-        } catch {
-          toast.warning('Faktur baru berhasil, tapi gagal membatalkan faktur lama');
-        }
-      }
 
       setReceiptData({
         invoiceNumber,
@@ -189,7 +235,24 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
 
   return (
     <>
-      <div className="space-y-1">
+      <div className="space-y-2">
+        {depositBalance && depositBalance > 0 && (
+          <div className="flex items-center gap-4 text-sm">
+            <div className="text-muted-foreground">
+              Deposit: <span className="font-mono font-semibold">Rp {depositBalance.toLocaleString('id-ID')}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="use-deposit"
+                checked={useDeposit}
+                onCheckedChange={(checked) => setUseDeposit(!!checked)}
+              />
+              <Label htmlFor="use-deposit" className="cursor-pointer text-sm">
+                Potong Deposit
+              </Label>
+            </div>
+          </div>
+        )}
         <Button onClick={handleSave} disabled={saving} className="min-w-[120px]" aria-label="Simpan">
           {saving ? 'Menyimpan...' : <><kbd className="mr-1 rounded border bg-muted px-1 text-[10px] font-mono">F7</kbd>Simpan</>}
         </Button>

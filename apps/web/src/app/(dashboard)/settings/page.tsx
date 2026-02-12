@@ -6,6 +6,7 @@ import { useAuthStore } from '@/hooks/use-auth';
 import { settingsService, type AppSetting, type SettingsByCategory } from '@/services/settings.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 
 export default function SettingsPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -29,6 +30,10 @@ export default function SettingsPage() {
       updated[category][index] = { ...updated[category][index], value };
       return updated;
     });
+  };
+
+  const isBooleanValue = (value: string) => {
+    return value === 'true' || value === 'false';
   };
 
   const handleSave = async () => {
@@ -85,12 +90,20 @@ export default function SettingsPage() {
                     <tr key={setting.key} className="border-b">
                       <td className="p-2 font-mono text-xs">{setting.key}</td>
                       <td className="p-2">
-                        <Input
-                          value={setting.value}
-                          onChange={(e) => handleChange(category, idx, e.target.value)}
-                          className="h-8"
-                          aria-label={setting.key}
-                        />
+                        {isBooleanValue(setting.value) ? (
+                          <Switch
+                            checked={setting.value === 'true'}
+                            onCheckedChange={(checked) => handleChange(category, idx, checked ? 'true' : 'false')}
+                            aria-label={setting.key}
+                          />
+                        ) : (
+                          <Input
+                            value={setting.value}
+                            onChange={(e) => handleChange(category, idx, e.target.value)}
+                            className="h-8"
+                            aria-label={setting.key}
+                          />
+                        )}
                       </td>
                     </tr>
                   ))}

@@ -546,11 +546,11 @@ describe('13-deviation-fixes (Phase 4.11)', () => {
   });
 
   // ===========================================================================
-  // P2-03: Sale notes limited to 50 chars
+  // P2-03: Sale notes limited to 200 chars (DTO) + truncated to 100 in service
   // ===========================================================================
-  describe('P2-03: Sale notes MaxLength(50)', () => {
-    it('should reject sale with notes > 50 chars', async () => {
-      const longNotes = 'A'.repeat(51);
+  describe('P2-03: Sale notes MaxLength(200)', () => {
+    it('should reject sale with notes > 200 chars', async () => {
+      const longNotes = 'A'.repeat(201);
       const res = await request(server)
         .post('/api/sales')
         .set('Authorization', `Bearer ${tokens.adminToken}`)

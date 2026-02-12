@@ -13,4 +13,8 @@ export const authService = {
   async logout(token: string): Promise<void> {
     await apiClient.post('/auth/logout', undefined, { token });
   },
+
+  async changePassword(oldPassword: string, newPassword: string, token: string): Promise<{ message: string }> {
+    return apiClient.put<{ message: string }>('/auth/change-password', { oldPassword, newPassword }, { token });
+  },
 };

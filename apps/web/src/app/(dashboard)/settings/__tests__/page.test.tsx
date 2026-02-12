@@ -129,4 +129,31 @@ describe('SettingsPage', () => {
       expect(saveBtn).not.toBeDisabled();
     });
   });
+
+  // P1-17: Boolean settings rendered as Switch
+  it('should render Switch for boolean settings', async () => {
+    server.use(
+      http.get(`${API_URL}/api/settings`, () => {
+        return HttpResponse.json({
+          message: 'OK',
+          data: {
+            general: [
+              { key: 'auto_backup', value: 'true' },
+              { key: 'show_profit', value: 'false' },
+            ],
+          },
+        });
+      })
+    );
+
+    renderWithProviders(<SettingsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('general')).toBeInTheDocument();
+    });
+
+    // Boolean settings should render as Switch, not Input
+    const switches = screen.getAllByRole('switch');
+    expect(switches.length).toBeGreaterThanOrEqual(2);
+  });
 });

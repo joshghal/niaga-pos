@@ -12,6 +12,7 @@ import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { DataTable } from '@/components/shared/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,7 @@ import { Button } from '@/components/ui/button';
 const categorySchema = z.object({
   name: z.string().min(1, 'Nama kategori wajib diisi'),
   description: z.string().optional(),
+  parentId: z.number().nullable().optional(),
 });
 
 type CategoryFormData = z.infer<typeof categorySchema>;
@@ -37,10 +39,14 @@ export default function CategoriesPage() {
     register,
     handleSubmit,
     reset,
+    setValue,
+    watch,
     formState: { errors },
   } = useForm<CategoryFormData>({
     resolver: zodResolver(categorySchema),
   });
+
+  const parentId = watch('parentId');
 
   useEffect(() => {
     loadCategories();
@@ -68,6 +74,7 @@ export default function CategoriesPage() {
     reset({
       name: '',
       description: '',
+      parentId: null,
     });
   };
 
@@ -77,6 +84,7 @@ export default function CategoriesPage() {
     reset({
       name: selectedCategory.name,
       description: selectedCategory.description || '',
+      parentId: selectedCategory.parentId ?? null,
     });
   };
 
@@ -127,6 +135,7 @@ export default function CategoriesPage() {
       reset({
         name: category.name,
         description: category.description || '',
+        parentId: category.parentId ?? null,
       });
     }
   };
@@ -140,6 +149,11 @@ export default function CategoriesPage() {
     {
       accessorKey: 'name',
       header: 'Nama',
+      cell: ({ row }) => (
+        <span style={{ paddingLeft: row.original.parentId ? 24 : 0 }}>
+          {row.original.parentId ? '└ ' : ''}{row.original.name}
+        </span>
+      ),
     },
     {
       accessorKey: 'description',
@@ -214,6 +228,29 @@ export default function CategoriesPage() {
           <div className="space-y-1">
             <Label htmlFor="description">Keterangan</Label>
             <Input id="description" {...register('description')} disabled={mode === 'view'} />
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="parentId">Kategori Induk</Label>
+            <Select
+              value={parentId ? parentId.toString() : 'none'}
+              onValueChange={(val) => setValue('parentId', val === 'none' ? null : parseInt(val))}
+              disabled={mode === 'view'}
+            >
+              <SelectTrigger id="parentId">
+                <SelectValue placeholder="Tanpa induk" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Tanpa induk</SelectItem>
+                {categories
+                  .filter((c) => !selectedCategory || c.id !== selectedCategory.id)
+                  .map((cat) => (
+                    <SelectItem key={cat.id} value={cat.id.toString()}>
+                      {cat.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {selectedCategory && (

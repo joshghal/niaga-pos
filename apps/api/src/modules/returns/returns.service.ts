@@ -268,8 +268,9 @@ export class ReturnsService {
 
           // Fix 28: Reverse earned points proportionally on sale return
           // VB6: FrmReturPenjualan.frm:1447-1451
+          // DEV-005: Only deduct points if dto.deductPoints !== false (default true)
           const salePointsEarned = new Decimal(sale.pointsEarned);
-          if (salePointsEarned.gt(0)) {
+          if (salePointsEarned.gt(0) && dto.deductPoints !== false) {
             // Get total quantity across ALL products in this sale
             const allDetails = await tx.saleDetail.findMany({
               where: { saleHeaderId: dto.saleHeaderId },
@@ -393,6 +394,7 @@ export class ReturnsService {
         name: true,
         unit: true,
         costPrice: true,
+        isService: true,
         prices: {
           where: { priceLevel: 1 },
           select: { sellPrice: true },
@@ -402,6 +404,13 @@ export class ReturnsService {
     if (!product) {
       throw new NotFoundException(
         `Produk dengan ID ${dto.productId} tidak ditemukan`,
+      );
+    }
+
+    // DEV-010: Service items cannot be returned (no physical stock to restore)
+    if (product.isService) {
+      throw new BadRequestException(
+        'Barang jasa tidak dapat diretur',
       );
     }
 
@@ -467,7 +476,7 @@ export class ReturnsService {
         const stockSum = await tx.$queryRaw`
           SELECT COALESCE(SUM(remaining), 0) as total
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         await tx.product.update({
           where: { id: dto.productId },
@@ -610,7 +619,7 @@ export class ReturnsService {
       const availableStock = await this.prisma.$queryRaw`
         SELECT COALESCE(SUM(remaining), 0) as total
         FROM purchase_details
-        WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+        WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
       `;
       const available = new Decimal(Number((availableStock as any[])[0]?.total ?? 0));
       if (available.lt(returnQty)) {
@@ -645,7 +654,7 @@ export class ReturnsService {
         const batches = await tx.$queryRaw`
           SELECT id, remaining, purchase_price, discount_1, discount_2, discount_3, discount_4, tax_pct
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
           ORDER BY purchase_date ASC, purchase_time ASC
           FOR UPDATE
         `;
@@ -666,7 +675,7 @@ export class ReturnsService {
         const stockSum = await tx.$queryRaw`
           SELECT COALESCE(SUM(remaining), 0) as total
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         await tx.product.update({
           where: { id: dto.productId },
@@ -686,7 +695,7 @@ export class ReturnsService {
             0
           ) as avg_cost
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         const newCostPrice = Number((costCalc as any[])[0]?.avg_cost ?? 0);
         await tx.product.update({
@@ -874,7 +883,7 @@ export class ReturnsService {
         const stockSum = await tx.$queryRaw`
           SELECT COALESCE(SUM(remaining), 0) as total
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         await tx.product.update({
           where: { id: dto.productId },
@@ -894,7 +903,7 @@ export class ReturnsService {
             0
           ) as avg_cost
           FROM purchase_details
-          WHERE product_id = ${dto.productId}::uuid AND remaining > 0
+          WHERE product_id = ${dto.productId}::uuid AND remaining > 0 AND is_validated = false
         `;
         const newCostPrice = Number((costCalc as any[])[0]?.avg_cost ?? 0);
         await tx.product.update({
@@ -1087,6 +1096,218 @@ export class ReturnsService {
         totalPages: Math.ceil(total / limit),
       },
     };
+  }
+
+  // ====================================================================
+  // deleteSaleReturn — reverse the return effects
+  // ====================================================================
+
+  async deleteSaleReturn(id: string) {
+    const saleReturn = await this.prisma.saleReturn.findUnique({
+      where: { id },
+      include: {
+        saleHeader: {
+          select: {
+            id: true,
+            customerId: true,
+            paymentType: true,
+            pointsEarned: true,
+          },
+        },
+      },
+    });
+
+    if (!saleReturn) {
+      throw new NotFoundException(`Retur penjualan dengan ID ${id} tidak ditemukan`);
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const returnQty = new Decimal(saleReturn.quantity);
+        const returnValue = new Decimal(saleReturn.returnValue);
+
+        // 1. Reverse FIFO restoration: re-consume the batches that were restored
+        if (saleReturn.purchaseDetailId) {
+          // The return had restored FIFO — now decrement remaining back
+          await tx.purchaseDetail.update({
+            where: { id: saleReturn.purchaseDetailId },
+            data: { remaining: { decrement: returnQty.toNumber() } },
+          });
+        }
+
+        // Reconcile stock from FIFO sums
+        const product = await tx.product.findUnique({
+          where: { id: saleReturn.productId },
+          select: { id: true },
+        });
+        if (product) {
+          const stockSum = await tx.$queryRaw`
+            SELECT COALESCE(SUM(remaining), 0) as total
+            FROM purchase_details
+            WHERE product_id = ${saleReturn.productId}::uuid AND remaining > 0 AND is_validated = false
+          `;
+          await tx.product.update({
+            where: { id: saleReturn.productId },
+            data: { stockActual: Number((stockSum as any[])[0]?.total ?? 0) },
+          });
+        }
+
+        // 2. Restore sale header total
+        if (saleReturn.saleHeaderId) {
+          await tx.saleHeader.update({
+            where: { id: saleReturn.saleHeaderId },
+            data: { total: { increment: returnValue.toNumber() } },
+          });
+
+          // Reverse return_qty on sale details
+          await tx.$executeRaw`
+            UPDATE sale_details
+            SET return_qty = GREATEST(return_qty - ${returnQty.toNumber()}::int, 0)
+            WHERE sale_header_id = ${saleReturn.saleHeaderId}::uuid
+              AND product_id = ${saleReturn.productId}::uuid
+          `;
+        }
+
+        // 3. Reverse customer balance changes
+        if (saleReturn.saleHeader?.customerId) {
+          const customerId = saleReturn.saleHeader.customerId;
+
+          // Restore totalPurchases
+          await tx.customer.update({
+            where: { id: customerId },
+            data: { totalPurchases: { increment: returnValue.toNumber() } },
+          });
+
+          // Recalculate AR
+          await recalculateCustomerAr(tx, customerId);
+        }
+
+        // 4. Delete associated cash transactions
+        await tx.cashTransaction.deleteMany({
+          where: {
+            referenceType: { in: ['sale_return', 'sale_return_refund'] },
+            referenceId: id,
+          },
+        });
+
+        // 5. Delete the sale return record
+        await tx.saleReturn.delete({ where: { id } });
+
+        this.logger.log(`Retur penjualan ${saleReturn.returnNumber} dihapus`);
+      },
+      { timeout: 15000 },
+    );
+  }
+
+  // ====================================================================
+  // deletePurchaseReturn — reverse the purchase return effects
+  // ====================================================================
+
+  async deletePurchaseReturn(id: string) {
+    const purchaseReturn = await this.prisma.purchaseReturn.findUnique({
+      where: { id },
+      include: {
+        purchaseHeader: {
+          select: { id: true, supplierId: true, purchaseType: true },
+        },
+      },
+    });
+
+    if (!purchaseReturn) {
+      throw new NotFoundException(`Retur pembelian dengan ID ${id} tidak ditemukan`);
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const returnQty = new Decimal(purchaseReturn.quantity);
+        const returnValue = new Decimal(purchaseReturn.returnValue);
+
+        // 1. Restore FIFO batches: re-add remaining to purchase details
+        if (purchaseReturn.purchaseHeaderId) {
+          // Find the purchase details for this product and restore remaining
+          const details = await tx.purchaseDetail.findMany({
+            where: {
+              purchaseHeaderId: purchaseReturn.purchaseHeaderId,
+              productId: purchaseReturn.productId,
+            },
+            orderBy: { createdAt: 'asc' },
+          });
+
+          let remainingToRestore = new Decimal(returnQty);
+          for (const detail of details) {
+            if (remainingToRestore.lte(0)) break;
+            const toRestore = Decimal.min(remainingToRestore, new Decimal(detail.returnQuantity));
+            if (toRestore.gt(0)) {
+              await tx.purchaseDetail.update({
+                where: { id: detail.id },
+                data: {
+                  remaining: { increment: toRestore.toNumber() },
+                  returnQuantity: { decrement: toRestore.toNumber() },
+                },
+              });
+            }
+            remainingToRestore = remainingToRestore.minus(toRestore);
+          }
+        } else {
+          // Non-invoice return: restore FIFO batches oldest-first
+          const batches = await tx.$queryRaw`
+            SELECT id, remaining
+            FROM purchase_details
+            WHERE product_id = ${purchaseReturn.productId}::uuid
+            ORDER BY purchase_date ASC, purchase_time ASC
+            FOR UPDATE
+          `;
+
+          let remainingToRestore = new Decimal(returnQty);
+          for (const batch of batches as any[]) {
+            if (remainingToRestore.lte(0)) break;
+            const toRestore = remainingToRestore;
+            await tx.$executeRaw`
+              UPDATE purchase_details SET remaining = remaining + ${toRestore.toNumber()}
+              WHERE id = ${batch.id}::uuid
+            `;
+            remainingToRestore = remainingToRestore.minus(toRestore);
+            break; // For non-invoice, restore to first batch
+          }
+        }
+
+        // 2. Reconcile stock from FIFO sums
+        const stockSum = await tx.$queryRaw`
+          SELECT COALESCE(SUM(remaining), 0) as total
+          FROM purchase_details
+          WHERE product_id = ${purchaseReturn.productId}::uuid AND remaining > 0 AND is_validated = false
+        `;
+        await tx.product.update({
+          where: { id: purchaseReturn.productId },
+          data: { stockActual: Number((stockSum as any[])[0]?.total ?? 0) },
+        });
+
+        // 3. Restore purchase header total
+        if (purchaseReturn.purchaseHeaderId) {
+          await tx.purchaseHeader.update({
+            where: { id: purchaseReturn.purchaseHeaderId },
+            data: { total: { increment: returnValue.toNumber() } },
+          });
+        }
+
+        // 4. Recalculate AP if kredit
+        if (purchaseReturn.purchaseHeader?.purchaseType === 'kredit') {
+          await recalculateSupplierAp(tx, purchaseReturn.supplierId);
+        }
+
+        // 5. Restore supplier.totalPurchases
+        await tx.supplier.update({
+          where: { id: purchaseReturn.supplierId },
+          data: { totalPurchases: { increment: returnValue.toNumber() } },
+        });
+
+        // 6. Delete the purchase return record
+        await tx.purchaseReturn.delete({ where: { id } });
+
+        this.logger.log(`Retur pembelian ${purchaseReturn.returnNumber} dihapus`);
+      },
+      { timeout: 15000 },
+    );
   }
 
   // ====================================================================

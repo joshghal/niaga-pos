@@ -19,6 +19,7 @@ jest.mock('@/hooks/use-auth', () => ({
 jest.mock('@/services/sales.service', () => ({
   salesService: {
     getSale: jest.fn(),
+    listSales: jest.fn(),
   },
 }));
 
@@ -45,7 +46,7 @@ describe('SaleReturnsPage', () => {
     expect(screen.getByText('Riwayat Retur')).toBeInTheDocument();
   });
 
-  it('searches for invoice and displays items', async () => {
+  it('searches for invoice by number and displays items', async () => {
     const { salesService } = require('@/services/sales.service');
     const mockSale = {
       id: 'sale-1',
@@ -62,17 +63,18 @@ describe('SaleReturnsPage', () => {
         },
       ],
     };
+    salesService.listSales.mockResolvedValue({ data: [{ id: 'sale-1' }], meta: {} });
     salesService.getSale.mockResolvedValue(mockSale);
 
     render(<SaleReturnsPage />);
-    const searchInput = screen.getByPlaceholderText('Masukkan ID Faktur');
+    const searchInput = screen.getByPlaceholderText('Masukkan No Faktur');
     const searchButton = screen.getByRole('button', { name: /cari/i });
 
-    await userEvent.type(searchInput, 'sale-1');
+    await userEvent.type(searchInput, 'INV-001');
     await userEvent.click(searchButton);
 
     await waitFor(() => {
-      expect(salesService.getSale).toHaveBeenCalledWith('sale-1', 'test-token');
+      expect(salesService.listSales).toHaveBeenCalledWith({ search: 'INV-001' }, 'test-token');
     });
 
     await waitFor(() => {
@@ -100,13 +102,14 @@ describe('SaleReturnsPage', () => {
         },
       ],
     };
+    salesService.listSales.mockResolvedValue({ data: [{ id: 'sale-1' }], meta: {} });
     salesService.getSale.mockResolvedValue(mockSale);
 
     render(<SaleReturnsPage />);
 
     // Search
-    const searchInput = screen.getByPlaceholderText('Masukkan ID Faktur');
-    await userEvent.type(searchInput, 'sale-1');
+    const searchInput = screen.getByPlaceholderText('Masukkan No Faktur');
+    await userEvent.type(searchInput, 'INV-001');
     await userEvent.click(screen.getByRole('button', { name: /cari/i }));
 
     await waitFor(() => {
@@ -124,10 +127,10 @@ describe('SaleReturnsPage', () => {
 
     await waitFor(() => {
       expect(returnsService.createSaleReturn).toHaveBeenCalledWith(
-        {
+        expect.objectContaining({
           saleHeaderId: 'sale-1',
           items: [{ productId: 'prod-1', quantity: 5, reason: 'Retur Penjualan' }],
-        },
+        }),
         'test-token'
       );
     });
@@ -145,13 +148,14 @@ describe('SaleReturnsPage', () => {
       customer: { code: 'C001', name: 'Customer A' },
       items: [{ productId: 'prod-1', quantity: 10, sellPrice: '10000', product: { code: 'P001', name: 'Product A' } }],
     };
+    salesService.listSales.mockResolvedValue({ data: [{ id: 'sale-1' }], meta: {} });
     salesService.getSale.mockResolvedValue(mockSale);
 
     render(<SaleReturnsPage />);
 
     // Search and select
-    const searchInput = screen.getByPlaceholderText('Masukkan ID Faktur');
-    await userEvent.type(searchInput, 'sale-1');
+    const searchInput = screen.getByPlaceholderText('Masukkan No Faktur');
+    await userEvent.type(searchInput, 'INV-001');
     await userEvent.click(screen.getByRole('button', { name: /cari/i }));
 
     await waitFor(() => {
@@ -163,6 +167,113 @@ describe('SaleReturnsPage', () => {
 
     await waitFor(() => {
       expect(screen.queryByText('INV-001')).not.toBeInTheDocument();
+    });
+  });
+
+  it('renders non-invoice toggle', () => {
+    render(<SaleReturnsPage />);
+    expect(screen.getByText('Retur Non-Faktur')).toBeInTheDocument();
+  });
+
+  it('renders deduct points checkbox when invoice selected', async () => {
+    const { salesService } = require('@/services/sales.service');
+    const mockSale = {
+      id: 'sale-1',
+      invoiceNumber: 'INV-001',
+      saleDate: '2026-02-10',
+      total: '100000',
+      customer: { code: 'C001', name: 'Customer A' },
+      items: [{ productId: 'prod-1', quantity: 10, sellPrice: '10000', product: { code: 'P001', name: 'Product A' } }],
+    };
+    salesService.listSales.mockResolvedValue({ data: [{ id: 'sale-1' }], meta: {} });
+    salesService.getSale.mockResolvedValue(mockSale);
+
+    render(<SaleReturnsPage />);
+
+    const searchInput = screen.getByPlaceholderText('Masukkan No Faktur');
+    await userEvent.type(searchInput, 'INV-001');
+    await userEvent.click(screen.getByRole('button', { name: /cari/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Potong Poin')).toBeInTheDocument();
+      expect(screen.getByText('Mode Retur:')).toBeInTheDocument();
+    });
+  });
+
+  it('renders return mode selector with correct options', async () => {
+    const { salesService } = require('@/services/sales.service');
+    const mockSale = {
+      id: 'sale-1',
+      invoiceNumber: 'INV-001',
+      saleDate: '2026-02-10',
+      total: '100000',
+      customer: { code: 'C001', name: 'Customer A' },
+      items: [{ productId: 'prod-1', quantity: 10, sellPrice: '10000', product: { code: 'P001', name: 'Product A' } }],
+    };
+    salesService.listSales.mockResolvedValue({ data: [{ id: 'sale-1' }], meta: {} });
+    salesService.getSale.mockResolvedValue(mockSale);
+
+    render(<SaleReturnsPage />);
+
+    const searchInput = screen.getByPlaceholderText('Masukkan No Faktur');
+    await userEvent.type(searchInput, 'INV-001');
+    await userEvent.click(screen.getByRole('button', { name: /cari/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Tunai')).toBeInTheDocument();
+      expect(screen.getByText('Deposit')).toBeInTheDocument();
+      expect(screen.getByText('Poin')).toBeInTheDocument();
+    });
+  });
+
+  it('sends deductPoints=false when checkbox unchecked', async () => {
+    const { salesService } = require('@/services/sales.service');
+    const { returnsService } = require('@/services/returns.service');
+
+    const mockSale = {
+      id: 'sale-1',
+      invoiceNumber: 'INV-001',
+      saleDate: '2026-02-10',
+      total: '100000',
+      customer: { code: 'C001', name: 'Customer A' },
+      items: [{ productId: 'prod-1', quantity: 10, sellPrice: '10000', product: { code: 'P001', name: 'Product A' } }],
+    };
+    salesService.listSales.mockResolvedValue({ data: [{ id: 'sale-1' }], meta: {} });
+    salesService.getSale.mockResolvedValue(mockSale);
+
+    render(<SaleReturnsPage />);
+
+    // Search
+    const searchInput = screen.getByPlaceholderText('Masukkan No Faktur');
+    await userEvent.type(searchInput, 'INV-001');
+    await userEvent.click(screen.getByRole('button', { name: /cari/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Potong Poin')).toBeInTheDocument();
+    });
+
+    // Uncheck deduct points
+    const deductPointsCheckbox = screen.getByLabelText('Potong Poin');
+    await userEvent.click(deductPointsCheckbox);
+
+    // Enter return quantity
+    const qtyInputs = screen.getAllByDisplayValue('0');
+    await userEvent.clear(qtyInputs[0]);
+    await userEvent.type(qtyInputs[0], '5');
+
+    // Save
+    const saveButton = screen.getByRole('button', { name: /simpan/i });
+    await userEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(returnsService.createSaleReturn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          saleHeaderId: 'sale-1',
+          deductPoints: false,
+          returnMode: 'cash',
+        }),
+        'test-token'
+      );
     });
   });
 });

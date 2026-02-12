@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsNumber, IsDateString, IsOptional, IsIn, Min } from 'class-validator';
+import { IsString, IsNotEmpty, IsNumber, IsDateString, IsOptional, IsIn, Min, IsBoolean } from 'class-validator';
 
 export class CreateSaleReturnDto {
   @IsOptional()
@@ -27,4 +27,8 @@ export class CreateSaleReturnDto {
   @IsOptional()
   @IsString()
   customerId?: string; // Required for non-invoice return mode
+
+  @IsOptional()
+  @IsBoolean()
+  deductPoints?: boolean; // DEV-005: Whether to reverse earned points on return (default true)
 }

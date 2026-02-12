@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Query,
 } from '@nestjs/common';
@@ -14,6 +16,7 @@ import { CreatePurchaseReturnDto } from './dto/create-purchase-return.dto';
 import { QueryReturnDto } from './dto/query-return.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { ParseUuidPipe } from '../../common/pipes/parse-uuid.pipe';
 
 @Controller('returns')
 export class ReturnsController {
@@ -75,5 +78,25 @@ export class ReturnsController {
       message: 'Retur pembelian berhasil dibuat',
       data: purchaseReturn,
     };
+  }
+
+  // ------------------------------------------------------------------
+  // DELETE /api/returns/sales/:id — delete sale return (super_admin only)
+  // ------------------------------------------------------------------
+  @Roles(UserRole.super_admin)
+  @Delete('sales/:id')
+  async deleteSaleReturn(@Param('id', ParseUuidPipe) id: string) {
+    await this.returnsService.deleteSaleReturn(id);
+    return { message: 'Retur penjualan berhasil dihapus' };
+  }
+
+  // ------------------------------------------------------------------
+  // DELETE /api/returns/purchases/:id — delete purchase return (super_admin only)
+  // ------------------------------------------------------------------
+  @Roles(UserRole.super_admin)
+  @Delete('purchases/:id')
+  async deletePurchaseReturn(@Param('id', ParseUuidPipe) id: string) {
+    await this.returnsService.deletePurchaseReturn(id);
+    return { message: 'Retur pembelian berhasil dihapus' };
   }
 }

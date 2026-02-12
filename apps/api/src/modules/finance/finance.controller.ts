@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -7,9 +8,13 @@ import {
   HttpStatus,
   Param,
   Post,
+  Put,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import { FinanceService } from './finance.service';
 import { CreateCashTransactionDto } from './dto/create-cash-transaction.dto';
 import { CreateOperationalExpenseDto } from './dto/create-operational-expense.dto';
@@ -53,6 +58,21 @@ export class FinanceController {
       message: `Kas ${dto.direction} berhasil dicatat`,
       data: transaction,
     };
+  }
+
+  /**
+   * P2-GAP-05: Edit a manual cash transaction.
+   * Only manual entries (referenceType = null) can be edited.
+   */
+  @Roles(UserRole.admin, UserRole.super_admin)
+  @Put('cash/:id')
+  @HttpCode(HttpStatus.OK)
+  async updateCashTransaction(
+    @Param('id', ParseUuidPipe) id: string,
+    @Body() body: { amount?: number; description?: string; transactionDate?: string },
+  ) {
+    const result = await this.financeService.updateCashTransaction(id, body);
+    return { message: 'Transaksi kas berhasil diubah', data: result };
   }
 
   /**
@@ -168,5 +188,21 @@ export class FinanceController {
       operator,
     );
     return { message: 'Pembayaran komisi berhasil dicatat', data: payment };
+  }
+
+  // ------------------------------------------------------------------
+  // P1-13: Cashier Summary
+  // ------------------------------------------------------------------
+  @Get('cashier-summary')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.super_admin, UserRole.admin, UserRole.cashier)
+  async getCashierSummary(
+    @Query('date') date: string,
+    @Query('cashierId') cashierId?: string,
+  ) {
+    if (!date) {
+      throw new BadRequestException('Parameter date wajib diisi');
+    }
+    return this.financeService.getCashierSummary(date, cashierId);
   }
 }

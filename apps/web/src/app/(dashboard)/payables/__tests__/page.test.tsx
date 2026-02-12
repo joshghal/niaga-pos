@@ -1,4 +1,5 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import PayablesPage from '../page';
@@ -92,8 +93,8 @@ describe('PayablesPage', () => {
       expect(screen.getByText('PO-001')).toBeInTheDocument();
     });
 
-    // Click Bayar button
-    const payButton = screen.getByRole('button', { name: /bayar/i });
+    // Click Bayar button (exact match to avoid "Bayar Multi")
+    const payButton = screen.getByRole('button', { name: /^bayar$/i });
     await userEvent.click(payButton);
 
     await waitFor(() => {
@@ -120,5 +121,34 @@ describe('PayablesPage', () => {
     });
 
     expect(toast.success).toHaveBeenCalledWith('Hutang lunas');
+  });
+
+  it('renders Bayar Multi button', async () => {
+    render(<PayablesPage />);
+    await waitFor(() => {
+      expect(screen.getByText('PO-001')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /bayar multi/i })).toBeInTheDocument();
+  });
+
+  // P1-5: Payment method dropdown
+  it('should render payment method select in payment dialog', async () => {
+    render(<PayablesPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('PO-001')).toBeInTheDocument();
+    });
+
+    // Open payment dialog (exact match to avoid "Bayar Multi")
+    const payButton = screen.getByRole('button', { name: /^bayar$/i });
+    await userEvent.click(payButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('Pembayaran Hutang')).toBeInTheDocument();
+    });
+
+    // Payment method select should exist
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Metode Pembayaran')).toBeInTheDocument();
   });
 });
