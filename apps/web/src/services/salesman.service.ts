@@ -30,17 +30,17 @@ export const salesmanService = {
 
   async getSalesmanById(id: string, token?: string): Promise<Salesman> {
     const res = await apiClient.get<{ message: string; data: Salesman }>(`/salesman/${id}`, { token });
-    return res.data;
+    return res?.data;
   },
 
   async createSalesman(data: Partial<Salesman>, token?: string): Promise<Salesman> {
     const res = await apiClient.post<{ message: string; data: Salesman }>('/salesman', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async updateSalesman(id: string, data: Partial<Salesman>, token?: string): Promise<Salesman> {
     const res = await apiClient.put<{ message: string; data: Salesman }>(`/salesman/${id}`, data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deleteSalesman(id: string, token?: string): Promise<void> {
@@ -49,6 +49,6 @@ export const salesmanService = {
 
   async getCommissionSummary(id: string, token?: string): Promise<CommissionSummary> {
     const res = await apiClient.get<{ data: CommissionSummary }>(`/salesman/${id}/commission-summary`, { token });
-    return res.data;
+    return res?.data;
   },
 };

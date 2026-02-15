@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportPage } from '@/components/shared/report-page';
@@ -11,12 +10,10 @@ import { reportsService, type CollectionRow, type CashierSettlementRow } from '@
 type TabType = 'collections' | 'settlement';
 
 export default function FinanceReportPage() {
-  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>('collections');
 
   useHotkeys({
     f7: () => window.print(),
-    escape: () => router.back(),
   });
 
   const collectionColumns: ColumnDef<CollectionRow>[] = [

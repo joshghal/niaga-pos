@@ -154,6 +154,7 @@ model Product {
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   category        Category?        @relation(fields: [categoryId], references: [id])
+  defaultSupplier Supplier?        @relation(fields: [defaultSupplierId], references: [id])
   prices          ProductPrice[]
   aliases         ProductAlias[]
   purchaseDetails PurchaseDetail[]
@@ -245,6 +246,7 @@ model Supplier {
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
+  products        Product[]
   purchaseHeaders PurchaseHeader[]
   purchaseReturns PurchaseReturn[]
   payableGiros    PayableGiro[]

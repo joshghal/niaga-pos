@@ -1,58 +1,77 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ColumnDef } from '@tanstack/react-table';
 import { useAuthStore } from '@/hooks/use-auth';
 import { promotionsService, Promotion } from '@/services/promotions.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
-import { DataTable } from '@/components/shared/data-table';
+import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { ComboboxSearch } from '@/components/shared/combobox-search';
-import { productsService } from '@/services/products.service';
 import { useGridHotkeys } from '@/hooks/use-grid-hotkeys';
+import { Search } from 'lucide-react';
 
-const promoSchema = z.object({
-  promoType: z.string().min(1, 'Tipe promosi wajib dipilih'),
-  productId: z.string().optional(),
-  discountPct: z.number().optional(),
-  fixedPrice: z.number().optional(),
-  buyQty: z.number().optional(),
-  getQty: z.number().optional(),
-  startDate: z.string().min(1, 'Tanggal mulai wajib diisi'),
-  endDate: z.string().min(1, 'Tanggal akhir wajib diisi'),
-  description: z.string().optional(),
-});
+// ── Column definitions ────────────────────────────────────────────────────────
+const COLUMNS: ColDef[] = [
+  { key: '_selected', label: '', width: 40, frozen: true, type: 'checkbox' },
+  { key: 'promoType', label: 'Tipe', width: 150, frozen: true, type: 'select', required: true },
+  { key: 'productCode', label: 'Produk', width: 130, type: 'text', readOnly: true },
+  { key: 'discountPct', label: 'Disc%', width: 80, type: 'number' },
+  { key: 'fixedPrice', label: 'Harga Tetap', width: 110, type: 'number' },
+  { key: 'buyQty', label: 'Beli', width: 70, type: 'number' },
+  { key: 'getQty', label: 'Gratis', width: 70, type: 'number' },
+  { key: 'startDate', label: 'Mulai', width: 110, type: 'date', required: true },
+  { key: 'endDate', label: 'Sampai', width: 110, type: 'date', required: true },
+  { key: 'description', label: 'Keterangan', width: 200, type: 'text' },
+  { key: 'isActive', label: 'Aktif', width: 60, type: 'checkbox' },
+];
 
-type PromoFormData = z.infer<typeof promoSchema>;
+const PROMO_TYPE_OPTIONS = [
+  { value: 'percentage_discount', label: 'Diskon %' },
+  { value: 'fixed_price', label: 'Harga Tetap' },
+  { value: 'buy_x_get_y', label: 'Beli X Gratis Y' },
+];
 
-const promoTypeLabels: Record<string, string> = {
-  percentage_discount: 'Diskon %',
-  fixed_price: 'Harga Tetap',
-  buy_x_get_y: 'Beli X Gratis Y',
-};
+function promoToRow(p: Promotion): RowData {
+  const productDisplay = p.product ? `${p.product.code} - ${p.product.name}` : p.category ? `[${p.category.name}]` : '';
+  return {
+    _id: p.id,
+    _selected: false,
+    promoType: p.promoType,
+    productId: p.productId ?? '',
+    productCode: productDisplay,
+    discountPct: Number(p.discountPct) || 0,
+    fixedPrice: Number(p.fixedPrice) || 0,
+    buyQty: p.buyQty || 0,
+    getQty: p.getQty || 0,
+    startDate: p.startDate?.slice(0, 10) ?? '',
+    endDate: p.endDate?.slice(0, 10) ?? '',
+    description: p.description ?? '',
+    isActive: p.isActive,
+  };
+}
 
 export default function PromotionsPage() {
   const { accessToken } = useAuthStore();
-  const [mode, setMode] = useState<FormMode>('view');
-  const [loading, setLoading] = useState(false);
-  const [promotions, setPromotions] = useState<Promotion[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
-  const [searchValue, setSearchValue] = useState('');
-  const [selectedPromo, setSelectedPromo] = useState<Promotion | null>(null);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [productId, setProductId] = useState('');
 
-  // Bulk selection state
+  // Grid state
+  const [rows, setRows] = useState<RowData[]>([]);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editBuffer, setEditBuffer] = useState<RowData | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [searchValue, setSearchValue] = useState('');
+
+  // Bulk selection
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDialogOpen, setBulkDialogOpen] = useState(false);
   const [bulkFields, setBulkFields] = useState<Record<string, { enabled: boolean; value: any }>>({
@@ -63,12 +82,15 @@ export default function PromotionsPage() {
     description: { enabled: false, value: '' },
   });
 
-  // Grid hotkeys state
-  const [selectedRowIndex, setSelectedRowIndex] = useState(-1);
+  // Delete dialog
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  // Grid hotkeys
   const [activeField, setActiveField] = useState<string | undefined>(undefined);
+  const selectedRowIndex = rows.findIndex((r) => r._id === selectedRowId);
 
   const handleGridRowUpdate = useCallback((index: number, field: string, value: any) => {
-    setPromotions((prev) => {
+    setRows((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], [field]: value };
       return updated;
@@ -76,175 +98,163 @@ export default function PromotionsPage() {
   }, []);
 
   useGridHotkeys({
-    data: promotions,
+    data: rows,
     selectedIndex: selectedRowIndex,
     onUpdateRow: handleGridRowUpdate,
     editableFields: ['discountPct', 'description', 'startDate', 'endDate'],
     activeField,
   });
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<PromoFormData>({
-    resolver: zodResolver(promoSchema),
-    defaultValues: {
-      promoType: 'percentage_discount',
-    },
-  });
+  const mode: FormMode = editingRowId
+    ? editingRowId === '__new__'
+      ? 'add'
+      : 'edit'
+    : 'view';
 
-  const promoType = watch('promoType');
+  // ── Data loading ──────────────────────────────────────────────────────────
+  const loadPromotions = useCallback(
+    async (pageNum: number, append = false) => {
+      try {
+        if (append) setLoadingMore(true);
+        else setLoading(true);
+        const result = await promotionsService.getPromotions(
+          { page: pageNum, limit: 50, search: searchValue },
+          accessToken || undefined,
+        );
+        const newRows = result.data.map(promoToRow);
+        if (append) {
+          setRows((prev) => [...prev, ...newRows]);
+        } else {
+          setRows(newRows);
+        }
+        setTotal(result.meta.total);
+        setHasMore(pageNum < result.meta.totalPages);
+        setPage(pageNum);
+      } catch (error: any) {
+        toast.error('Gagal memuat data promosi: ' + error.message);
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [accessToken, searchValue],
+  );
 
   useEffect(() => {
-    loadPromotions();
-  }, [pagination.page, searchValue]);
+    loadPromotions(1);
+  }, [loadPromotions]);
 
-  const loadPromotions = async () => {
-    try {
-      setLoading(true);
-      const result = await promotionsService.getPromotions(
-        { page: pagination.page, limit: pagination.limit, search: searchValue },
-        accessToken || undefined,
-      );
-      setPromotions(result.data);
-      setPagination((prev) => ({ ...prev, total: result.meta.total, totalPages: result.meta.totalPages }));
-    } catch (error: any) {
-      toast.error('Gagal memuat data promosi: ' + error.message);
-    } finally {
-      setLoading(false);
+  const loadMore = useCallback(() => {
+    if (!loadingMore && hasMore) {
+      loadPromotions(page + 1, true);
     }
-  };
+  }, [loadPromotions, page, hasMore, loadingMore]);
 
-  const fetchProducts = async (search: string) => {
-    if (!accessToken) return [];
-    try {
-      const result = await productsService.getProducts({ search }, accessToken || undefined);
-      return result.data.map((p: any) => ({
-        value: p.id,
-        label: `${p.code} - ${p.name}`,
-      }));
-    } catch {
-      return [];
-    }
-  };
-
-  const handleAdd = () => {
-    setMode('add');
-    setSelectedPromo(null);
-    setProductId('');
-    reset({
+  // ── CRUD handlers ─────────────────────────────────────────────────────────
+  const handleAdd = useCallback(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const newRow: RowData = {
+      _id: '__new__',
+      _selected: false,
       promoType: 'percentage_discount',
       productId: '',
+      productCode: '',
       discountPct: 0,
       fixedPrice: 0,
       buyQty: 0,
       getQty: 0,
-      startDate: new Date().toISOString().slice(0, 10),
-      endDate: new Date().toISOString().slice(0, 10),
+      startDate: today,
+      endDate: today,
       description: '',
-    });
-  };
+      isActive: true,
+    };
+    setRows((prev) => [...prev, newRow]);
+    setSelectedRowId('__new__');
+    setEditingRowId('__new__');
+    setEditBuffer({ ...newRow });
+  }, []);
 
-  const handleEdit = () => {
-    if (!selectedPromo) return;
-    setMode('edit');
-    setProductId(selectedPromo.productId || '');
-    reset({
-      promoType: selectedPromo.promoType,
-      productId: selectedPromo.productId || '',
-      discountPct: Number(selectedPromo.discountPct),
-      fixedPrice: Number(selectedPromo.fixedPrice),
-      buyQty: selectedPromo.buyQty,
-      getQty: selectedPromo.getQty,
-      startDate: selectedPromo.startDate?.slice(0, 10) || '',
-      endDate: selectedPromo.endDate?.slice(0, 10) || '',
-      description: selectedPromo.description || '',
-    });
-  };
+  const handleEdit = useCallback(() => {
+    if (!selectedRowId || selectedRowId === '__new__') return;
+    const row = rows.find((r) => r._id === selectedRowId);
+    if (!row) return;
+    setEditingRowId(selectedRowId);
+    setEditBuffer({ ...row });
+  }, [selectedRowId, rows]);
 
-  const handleSave = async (data: PromoFormData) => {
+  const handleCancel = useCallback(() => {
+    if (editingRowId === '__new__') {
+      setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+    }
+    setEditingRowId(null);
+    setEditBuffer(null);
+  }, [editingRowId]);
+
+  const handleSave = useCallback(async () => {
+    if (!editBuffer) return;
+
+    const { promoType, startDate, endDate } = editBuffer;
+    if (!promoType || !startDate || !endDate) {
+      toast.error('Tipe, Tanggal Mulai, dan Tanggal Akhir wajib diisi');
+      return;
+    }
+
+    const payload: any = {
+      promoType,
+      productId: editBuffer.productId || undefined,
+      startDate: String(startDate),
+      endDate: String(endDate),
+      description: String(editBuffer.description ?? ''),
+      isActive: !!editBuffer.isActive,
+    };
+
+    if (promoType === 'percentage_discount') {
+      payload.discountPct = Number(editBuffer.discountPct) || 0;
+    } else if (promoType === 'fixed_price') {
+      payload.fixedPrice = Number(editBuffer.fixedPrice) || 0;
+    } else if (promoType === 'buy_x_get_y') {
+      payload.buyQty = Number(editBuffer.buyQty) || 0;
+      payload.getQty = Number(editBuffer.getQty) || 0;
+    }
+
     try {
       setLoading(true);
-      const payload: any = {
-        promoType: data.promoType,
-        productId: productId || undefined,
-        startDate: data.startDate,
-        endDate: data.endDate,
-        description: data.description,
-      };
-
-      if (data.promoType === 'percentage_discount') {
-        payload.discountPct = data.discountPct;
-      } else if (data.promoType === 'fixed_price') {
-        payload.fixedPrice = data.fixedPrice;
-      } else if (data.promoType === 'buy_x_get_y') {
-        payload.buyQty = data.buyQty;
-        payload.getQty = data.getQty;
-      }
-
-      if (mode === 'add') {
+      if (editingRowId === '__new__') {
         await promotionsService.createPromotion(payload, accessToken || undefined);
         toast.success('Promosi berhasil ditambahkan');
-      } else if (mode === 'edit' && selectedPromo) {
-        await promotionsService.updatePromotion(selectedPromo.id, payload, accessToken || undefined);
+      } else {
+        await promotionsService.updatePromotion(editingRowId!, payload, accessToken || undefined);
         toast.success('Promosi berhasil diubah');
       }
-      setMode('view');
-      loadPromotions();
+      setEditingRowId(null);
+      setEditBuffer(null);
+      setSelectedRowId(null);
+      loadPromotions(1);
     } catch (error: any) {
       toast.error('Gagal menyimpan promosi: ' + error.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [editBuffer, editingRowId, accessToken, loadPromotions]);
 
-  const handleDelete = async () => {
-    if (!selectedPromo) return;
+  const handleDelete = useCallback(async () => {
+    if (!selectedRowId || selectedRowId === '__new__') return;
     try {
       setLoading(true);
-      await promotionsService.deletePromotion(selectedPromo.id, accessToken || undefined);
+      await promotionsService.deletePromotion(selectedRowId, accessToken || undefined);
       toast.success('Promosi berhasil dihapus');
-      setSelectedPromo(null);
+      setSelectedRowId(null);
       setDeleteDialogOpen(false);
-      loadPromotions();
+      loadPromotions(1);
     } catch (error: any) {
       toast.error('Gagal menghapus promosi: ' + error.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedRowId, accessToken, loadPromotions]);
 
-  const handleCancel = () => {
-    setMode('view');
-    setSelectedPromo(null);
-    reset();
-  };
-
-  const handleRowClick = (promo: Promotion) => {
-    if (mode === 'view') {
-      setSelectedPromo(promo);
-      setProductId(promo.productId || '');
-      const idx = promotions.findIndex((p) => p.id === promo.id);
-      setSelectedRowIndex(idx);
-      reset({
-        promoType: promo.promoType,
-        productId: promo.productId || '',
-        discountPct: Number(promo.discountPct),
-        fixedPrice: Number(promo.fixedPrice),
-        buyQty: promo.buyQty,
-        getQty: promo.getQty,
-        startDate: promo.startDate?.slice(0, 10) || '',
-        endDate: promo.endDate?.slice(0, 10) || '',
-        description: promo.description || '',
-      });
-    }
-  };
-
-  const handleBulkUpdate = async () => {
+  // ── Bulk update ───────────────────────────────────────────────────────────
+  const handleBulkUpdate = useCallback(async () => {
     const updates: Record<string, any> = {};
     for (const [key, field] of Object.entries(bulkFields)) {
       if (field.enabled) updates[key] = field.value;
@@ -256,140 +266,122 @@ export default function PromotionsPage() {
     try {
       setLoading(true);
       await promotionsService.bulkUpdatePromotions(
-        Array.from(selectedIds), updates, accessToken || undefined,
+        Array.from(selectedIds),
+        updates,
+        accessToken || undefined,
       );
       toast.success(`${selectedIds.size} promosi berhasil diperbarui`);
       setBulkDialogOpen(false);
       setSelectedIds(new Set());
-      loadPromotions();
+      loadPromotions(1);
     } catch (error: any) {
       toast.error('Gagal memperbarui: ' + error.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [bulkFields, selectedIds, accessToken, loadPromotions]);
 
   const toggleBulkField = (field: string, enabled: boolean) => {
-    setBulkFields((prev) => ({
-      ...prev,
-      [field]: { ...prev[field], enabled },
-    }));
+    setBulkFields((prev) => ({ ...prev, [field]: { ...prev[field], enabled } }));
   };
 
   const setBulkFieldValue = (field: string, value: any) => {
-    setBulkFields((prev) => ({
-      ...prev,
-      [field]: { ...prev[field], value },
-    }));
+    setBulkFields((prev) => ({ ...prev, [field]: { ...prev[field], value } }));
   };
 
-  const columns: ColumnDef<Promotion>[] = [
-    {
-      id: 'select',
-      header: () => (
-        <input
-          type="checkbox"
-          checked={selectedIds.size === promotions.length && promotions.length > 0}
-          onChange={(e) => {
-            if (e.target.checked) {
-              setSelectedIds(new Set(promotions.map((p) => p.id)));
-            } else {
-              setSelectedIds(new Set());
-            }
-          }}
-          aria-label="Pilih semua"
-        />
-      ),
-      cell: ({ row }) => (
-        <input
-          type="checkbox"
-          checked={selectedIds.has(row.original.id)}
-          onChange={(e) => {
-            const newSet = new Set(selectedIds);
-            if (e.target.checked) newSet.add(row.original.id);
-            else newSet.delete(row.original.id);
-            setSelectedIds(newSet);
-          }}
-          onClick={(e) => e.stopPropagation()}
-          aria-label={`Pilih ${row.original.description || row.original.id}`}
-        />
-      ),
-      enableSorting: false,
+  // ── Buffer update ─────────────────────────────────────────────────────────
+  const handleUpdateBuffer = useCallback((key: string, value: string | number | boolean) => {
+    setEditBuffer((prev) => (prev ? { ...prev, [key]: value } : null));
+  }, []);
+
+  // ── Cell override ─────────────────────────────────────────────────────────
+  const renderCellOverride = useCallback(
+    (row: RowData, col: ColDef, editing: boolean): ReactNode | undefined => {
+      // _selected — bulk checkbox (not part of edit buffer)
+      if (col.key === '_selected') {
+        const id = row._id as string;
+        if (id === '__new__') return <div />;
+        return (
+          <div className="flex justify-center">
+            <Checkbox
+              checked={selectedIds.has(id)}
+              onCheckedChange={(checked) => {
+                const newSet = new Set(selectedIds);
+                if (checked) newSet.add(id);
+                else newSet.delete(id);
+                setSelectedIds(newSet);
+              }}
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        );
+      }
+
+      // promoType — select
+      if (col.key === 'promoType') {
+        const val = editing ? String(editBuffer?.promoType ?? '') : String(row.promoType ?? '');
+        if (!editing) {
+          const label = PROMO_TYPE_OPTIONS.find((o) => o.value === val)?.label ?? val;
+          return <Badge variant="outline" className="text-[10px]">{label}</Badge>;
+        }
+        return (
+          <select
+            className="h-7 w-full border-0 bg-transparent px-1 pr-5 text-xs outline-none"
+            value={val}
+            onChange={(e) => handleUpdateBuffer('promoType', e.target.value)}
+          >
+            {PROMO_TYPE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        );
+      }
+
+      // Conditional field visibility based on promoType
+      const currentPromoType = editing ? String(editBuffer?.promoType ?? '') : String(row.promoType ?? '');
+      if (col.key === 'discountPct' && currentPromoType !== 'percentage_discount') {
+        return <span className="block px-2 text-xs text-muted-foreground">-</span>;
+      }
+      if (col.key === 'fixedPrice' && currentPromoType !== 'fixed_price') {
+        return <span className="block px-2 text-xs text-muted-foreground">-</span>;
+      }
+      if ((col.key === 'buyQty' || col.key === 'getQty') && currentPromoType !== 'buy_x_get_y') {
+        return <span className="block px-2 text-xs text-muted-foreground">-</span>;
+      }
+
+      return undefined;
     },
-    {
-      accessorKey: 'promoType',
-      header: 'Tipe',
-      cell: ({ row }) => (
-        <Badge variant="outline">
-          {promoTypeLabels[row.original.promoType] || row.original.promoType}
-        </Badge>
-      ),
-    },
-    {
-      id: 'target',
-      header: 'Produk / Kategori',
-      cell: ({ row }) => {
-        const p = row.original;
-        if (p.product) return `${p.product.code} - ${p.product.name}`;
-        if (p.category) return `[Kategori] ${p.category.name}`;
-        return '-';
-      },
-    },
-    {
-      id: 'value',
-      header: 'Nilai',
-      cell: ({ row }) => {
-        const p = row.original;
-        if (p.promoType === 'percentage_discount') return `${Number(p.discountPct)}%`;
-        if (p.promoType === 'fixed_price') return `Rp ${Number(p.fixedPrice).toLocaleString('id-ID')}`;
-        if (p.promoType === 'buy_x_get_y') return `Beli ${p.buyQty} Gratis ${p.getQty}`;
-        return '-';
-      },
-    },
-    {
-      accessorKey: 'startDate',
-      header: 'Mulai',
-      cell: ({ row }) => new Date(row.original.startDate).toLocaleDateString('id-ID'),
-    },
-    {
-      accessorKey: 'endDate',
-      header: 'Akhir',
-      cell: ({ row }) => new Date(row.original.endDate).toLocaleDateString('id-ID'),
-    },
-    {
-      accessorKey: 'isActive',
-      header: 'Status',
-      cell: ({ row }) => (
-        <Badge variant={row.original.isActive ? 'default' : 'secondary'}>
-          {row.original.isActive ? 'Aktif' : 'Nonaktif'}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'description',
-      header: 'Keterangan',
-      cell: ({ row }) => row.original.description || '-',
-    },
-  ];
+    [editBuffer, selectedIds, handleUpdateBuffer],
+  );
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Promosi</h1>
-      </div>
-
+    <div className="flex h-full flex-col gap-1.5 p-3">
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}
         onEdit={handleEdit}
-        onSave={handleSubmit(handleSave)}
+        onSave={handleSave}
         onDelete={() => setDeleteDialogOpen(true)}
         onCancel={handleCancel}
         loading={loading}
-        canEdit={!!selectedPromo}
-        canDelete={!!selectedPromo}
+        canEdit={!!selectedRowId && selectedRowId !== '__new__'}
+        canDelete={!!selectedRowId && selectedRowId !== '__new__'}
+        extraButtons={
+          <div className="relative">
+            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Cari promosi..."
+              value={searchValue}
+              onChange={(e) => setSearchValue(e.target.value)}
+              className="h-7 w-48 pl-7 text-xs"
+            />
+          </div>
+        }
       />
 
+      {/* Bulk action bar */}
       {selectedIds.size > 0 && (
         <div className="flex items-center gap-2 rounded-md bg-muted p-2 text-sm">
           <span>{selectedIds.size} promosi dipilih</span>
@@ -402,144 +394,38 @@ export default function PromotionsPage() {
         </div>
       )}
 
-      <div className="flex-1 overflow-hidden">
-        <DataTable
-          data={promotions}
-          columns={columns}
-          loading={loading}
-          pagination={pagination}
-          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
-          searchValue={searchValue}
-          onSearch={setSearchValue}
-          searchPlaceholder="Cari promosi..."
-          onRowClick={handleRowClick}
-          selectedRowId={selectedPromo?.id}
-          getRowId={(row) => row.id}
-          compact
-          className="h-[400px]"
-        />
-      </div>
+      <SpreadsheetGrid
+        columns={COLUMNS}
+        rows={rows}
+        selectedRowId={selectedRowId}
+        editingRowId={editingRowId}
+        editBuffer={editBuffer}
+        onSelectRow={setSelectedRowId}
+        onStartEdit={(id) => {
+          setSelectedRowId(id);
+          const row = rows.find((r) => r._id === id);
+          if (row) {
+            setEditingRowId(id);
+            setEditBuffer({ ...row });
+          }
+        }}
+        onUpdateBuffer={handleUpdateBuffer}
+        onSaveRow={handleSave}
+        onCancelEdit={handleCancel}
+        onLoadMore={loadMore}
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        renderCellOverride={renderCellOverride}
+        infoBar={<span>{total} promosi</span>}
+      />
 
-      <Card className="p-4">
-        <h3 className="mb-3 text-sm font-semibold">Detail Promosi</h3>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <Label>Tipe Promosi *</Label>
-            <Select
-              value={promoType}
-              onValueChange={(val) => setValue('promoType', val)}
-              disabled={mode === 'view'}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="percentage_discount">Diskon %</SelectItem>
-                <SelectItem value="fixed_price">Harga Tetap</SelectItem>
-                <SelectItem value="buy_x_get_y">Beli X Gratis Y</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1">
-            <Label>Produk</Label>
-            <ComboboxSearch
-              placeholder="Pilih Produk"
-              fetchFn={fetchProducts}
-              onChange={setProductId}
-              value={productId}
-            />
-          </div>
-
-          {promoType === 'percentage_discount' && (
-            <div className="space-y-1">
-              <Label>Diskon (%)</Label>
-              <Input
-                type="number"
-                {...register('discountPct', { valueAsNumber: true })}
-                disabled={mode === 'view'}
-                onFocus={() => setActiveField('discountPct')}
-                onBlur={() => setActiveField(undefined)}
-              />
-            </div>
-          )}
-
-          {promoType === 'fixed_price' && (
-            <div className="space-y-1">
-              <Label>Harga Tetap (Rp)</Label>
-              <Input
-                type="number"
-                {...register('fixedPrice', { valueAsNumber: true })}
-                disabled={mode === 'view'}
-              />
-            </div>
-          )}
-
-          {promoType === 'buy_x_get_y' && (
-            <>
-              <div className="space-y-1">
-                <Label>Beli (qty)</Label>
-                <Input
-                  type="number"
-                  {...register('buyQty', { valueAsNumber: true })}
-                  disabled={mode === 'view'}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Gratis (qty)</Label>
-                <Input
-                  type="number"
-                  {...register('getQty', { valueAsNumber: true })}
-                  disabled={mode === 'view'}
-                />
-              </div>
-            </>
-          )}
-
-          <div className="space-y-1">
-            <Label>Tanggal Mulai *</Label>
-            <Input
-              type="date"
-              {...register('startDate')}
-              disabled={mode === 'view'}
-              className={errors.startDate ? 'border-red-500' : ''}
-              onFocus={() => setActiveField('startDate')}
-              onBlur={() => setActiveField(undefined)}
-            />
-          </div>
-
-          <div className="space-y-1">
-            <Label>Tanggal Akhir *</Label>
-            <Input
-              type="date"
-              {...register('endDate')}
-              disabled={mode === 'view'}
-              className={errors.endDate ? 'border-red-500' : ''}
-              onFocus={() => setActiveField('endDate')}
-              onBlur={() => setActiveField(undefined)}
-            />
-          </div>
-
-          <div className="col-span-2 space-y-1">
-            <Label>Keterangan</Label>
-            <Input
-              {...register('description')}
-              disabled={mode === 'view'}
-              onFocus={() => setActiveField('description')}
-              onBlur={() => setActiveField(undefined)}
-            />
-          </div>
-        </div>
-      </Card>
-
-      {/* Delete Confirmation Dialog */}
+      {/* Delete dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Hapus Promosi</DialogTitle>
-            <DialogDescription>
-              Yakin ingin menghapus promosi ini?
-            </DialogDescription>
+            <DialogDescription>Yakin ingin menghapus promosi ini?</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>

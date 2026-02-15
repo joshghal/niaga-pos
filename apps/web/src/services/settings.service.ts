@@ -35,7 +35,7 @@ export const settingsService = {
       '/settings',
       { token }
     );
-    return res.data;
+    return res?.data;
   },
 
   async updateSettings(settings: Array<{ key: string; value: string }>, token: string): Promise<void> {

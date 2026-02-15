@@ -19,7 +19,6 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
 
 export default function ReceivablesPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -43,7 +42,7 @@ export default function ReceivablesPage() {
 
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
-    escape: () => selectedInvoice ? closePaymentDialog() : undefined,
+    escape: () => selectedInvoice ? closePaymentDialog() : false,
   });
 
   useEffect(() => {
@@ -69,7 +68,7 @@ export default function ReceivablesPage() {
   const fetchCustomers = useCallback(async (search: string) => {
     try {
       const res = await customersService.getCustomers({ search, limit: 20 }, accessToken || '');
-      return res.data.map((c) => ({
+      return (res?.data ?? []).map((c) => ({
         value: c.id,
         label: `${c.code} - ${c.name}`,
       }));

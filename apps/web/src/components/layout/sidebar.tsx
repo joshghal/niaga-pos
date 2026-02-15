@@ -1,13 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 import {
   ShoppingCart,
   Package,
-  Users,
-  Truck,
   Box,
   CreditCard,
   DollarSign,
@@ -16,19 +12,23 @@ import {
   Settings,
   ChevronDown,
   ChevronRight,
+  ChevronLeft,
   RotateCcw,
-  Banknote,
-  Receipt,
-  UserCheck,
-  FolderTree,
-  ClipboardList,
-  Search,
+  LayoutDashboard,
   type LucideIcon,
 } from 'lucide-react';
 import { UserRole } from '@kompres/shared';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useWindowStore } from '@/hooks/use-window-store';
+import { routeRegistry } from '@/components/window-manager/registry';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 
 interface NavItem {
   label: string;
@@ -44,6 +44,12 @@ const warehouseRoles = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.WAREHOUSE
 const viewerRoles = [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.VIEWER];
 
 const navItems: NavItem[] = [
+  {
+    label: 'Dashboard',
+    href: '/',
+    icon: LayoutDashboard,
+    roles: allRoles,
+  },
   {
     label: 'Penjualan',
     href: '/pos',
@@ -75,7 +81,7 @@ const navItems: NavItem[] = [
       { label: 'Pelanggan', href: '/customers' },
       { label: 'Supplier', href: '/suppliers' },
       { label: 'Salesman', href: '/salesman' },
-      { label: 'Kategori', href: '/categories' },
+      { label: 'Kelompok Barang', href: '/categories' },
       { label: 'Promosi', href: '/promotions' },
     ],
   },
@@ -159,14 +165,17 @@ const navItems: NavItem[] = [
     children: [
       { label: 'Umum', href: '/settings' },
       { label: 'Pengguna', href: '/settings/users' },
+      { label: 'Hotkey', href: '/settings/hotkeys' },
     ],
   },
 ];
 
 export function Sidebar() {
-  const pathname = usePathname();
   const user = useAuthStore((s) => s.user);
+  const { windows, activeWindowId, openWindow, sidebarCollapsed, toggleSidebar } = useWindowStore();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const openWindowIds = new Set(windows.map((w) => w.route));
 
   const visibleItems = navItems.filter(
     (item) => user && item.roles.includes(user.role)
@@ -176,88 +185,159 @@ export function Sidebar() {
     setExpanded((prev) => ({ ...prev, [href]: !prev[href] }));
   };
 
-  const isItemActive = (item: NavItem) => {
-    if (pathname === item.href) return true;
-    if (item.children?.some((c) => pathname === c.href || pathname.startsWith(c.href + '/'))) return true;
-    return pathname.startsWith(item.href + '/');
+  const handleOpenWindow = (href: string, label: string) => {
+    const entry = routeRegistry[href];
+    openWindow(href, entry?.title || label, entry?.defaultSize);
   };
 
+  const hasOpenChild = (item: NavItem) =>
+    item.children?.some((c) => openWindowIds.has(c.href)) || false;
+
+  const isGroupActive = (item: NavItem) =>
+    openWindowIds.has(item.href) || hasOpenChild(item);
+
   return (
-    <aside className="flex h-screen w-56 flex-col border-r bg-card">
-      <div className="flex h-14 items-center border-b px-4">
-        <span className="text-lg font-bold">POS GROSIR 6.0</span>
-      </div>
-      <ScrollArea className="flex-1 py-2">
-        <nav className="space-y-0.5 px-2">
-          {visibleItems.map((item) => {
-            const isActive = isItemActive(item);
-            const isOpen = expanded[item.href] ?? isActive;
-            const Icon = item.icon;
-            const hasChildren = item.children && item.children.length > 0;
+    <TooltipProvider delayDuration={0}>
+      <aside
+        className={cn(
+          'flex h-screen flex-col border-r bg-card transition-all duration-300',
+          sidebarCollapsed ? 'w-14' : 'w-56',
+        )}
+      >
+        {/* Header */}
+        <div className="flex h-14 items-center border-b px-2">
+          {!sidebarCollapsed && (
+            <span className="flex-1 truncate px-2 text-lg font-bold">POS GROSIR 6.0</span>
+          )}
+          <button
+            onClick={toggleSidebar}
+            className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            title={sidebarCollapsed ? 'Perluas sidebar' : 'Perkecil sidebar'}
+          >
+            <ChevronLeft
+              className={cn('h-4 w-4 transition-transform duration-300', sidebarCollapsed && 'rotate-180')}
+            />
+          </button>
+        </div>
 
-            return (
-              <div key={item.href}>
-                {hasChildren ? (
-                  <button
-                    onClick={() => toggleExpand(item.href)}
-                    className={cn(
-                      'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                      isActive
-                        ? 'bg-primary/10 text-primary'
-                        : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span className="flex-1 text-left">{item.label}</span>
-                    {isOpen ? (
-                      <ChevronDown className="h-3 w-3" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3" />
-                    )}
-                  </button>
-                ) : (
-                  <Link
-                    href={item.href}
-                    data-active={isActive}
-                    className={cn(
-                      'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                      isActive
-                        ? 'bg-primary text-primary-foreground'
-                        : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {item.label}
-                  </Link>
-                )}
+        <ScrollArea className="flex-1 py-2">
+          <nav className={cn('space-y-0.5', sidebarCollapsed ? 'px-1' : 'px-2')}>
+            {visibleItems.map((item) => {
+              const groupActive = isGroupActive(item);
+              const isOpen = !sidebarCollapsed && (expanded[item.href] ?? groupActive);
+              const Icon = item.icon;
+              const hasChildren = item.children && item.children.length > 0;
 
-                {/* Sub-items */}
-                {hasChildren && isOpen && (
-                  <div className="ml-4 mt-0.5 space-y-0.5 border-l pl-3">
-                    {item.children!.map((child) => {
-                      const childActive = pathname === child.href || pathname.startsWith(child.href + '/');
-                      return (
-                        <Link
-                          key={child.href}
-                          href={child.href}
-                          className={cn(
-                            'block rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                            childActive
-                              ? 'bg-primary text-primary-foreground'
-                              : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
-                          )}
-                        >
-                          {child.label}
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </nav>
-      </ScrollArea>
-    </aside>
+              // Collapsed mode: icon only with tooltip
+              if (sidebarCollapsed) {
+                return (
+                  <Tooltip key={item.href}>
+                    <TooltipTrigger asChild>
+                      <button
+                        onClick={() => {
+                          if (hasChildren && item.children!.length > 0) {
+                            handleOpenWindow(item.children![0].href, item.children![0].label);
+                          } else {
+                            handleOpenWindow(item.href, item.label);
+                          }
+                        }}
+                        className={cn(
+                          'relative flex w-full items-center justify-center rounded-md p-2.5 transition-colors',
+                          groupActive
+                            ? 'bg-primary/10 text-primary'
+                            : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
+                        {groupActive && (
+                          <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" />
+                        )}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">
+                      {item.label}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              }
+
+              // Expanded mode
+              return (
+                <div key={item.href}>
+                  {hasChildren ? (
+                    <button
+                      onClick={() => toggleExpand(item.href)}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                        groupActive
+                          ? 'bg-primary/10 text-primary'
+                          : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                      )}
+                    >
+                      <Icon className="h-4 w-4" />
+                      <span className="flex-1 text-left">{item.label}</span>
+                      {isOpen ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleOpenWindow(item.href, item.label)}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                        activeWindowId === item.href
+                          ? 'bg-primary text-primary-foreground'
+                          : openWindowIds.has(item.href)
+                            ? 'bg-primary/10 text-primary'
+                            : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                      )}
+                    >
+                      <div className="relative">
+                        <Icon className="h-4 w-4" />
+                        {openWindowIds.has(item.href) && (
+                          <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-primary" />
+                        )}
+                      </div>
+                      {item.label}
+                    </button>
+                  )}
+
+                  {/* Sub-items */}
+                  {hasChildren && isOpen && (
+                    <div className="ml-4 mt-0.5 space-y-0.5 border-l pl-3">
+                      {item.children!.map((child) => {
+                        const isChildActive = activeWindowId === child.href;
+                        const isChildOpen = openWindowIds.has(child.href);
+                        return (
+                          <button
+                            key={child.href}
+                            onClick={() => handleOpenWindow(child.href, child.label)}
+                            className={cn(
+                              'flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                              isChildActive
+                                ? 'bg-primary text-primary-foreground'
+                                : isChildOpen
+                                  ? 'bg-primary/10 text-primary'
+                                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                            )}
+                          >
+                            <span className="flex-1 text-left">{child.label}</span>
+                            {isChildOpen && !isChildActive && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </ScrollArea>
+      </aside>
+    </TooltipProvider>
   );
 }

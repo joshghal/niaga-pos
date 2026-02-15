@@ -14,8 +14,13 @@ export default function RootLayout({
   const [queryClient] = useState(() => createQueryClient());
 
   return (
-    <html lang="id">
+    <html lang="id" suppressHydrationWarning>
       <body className="min-h-screen antialiased">
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{document.documentElement.classList.toggle('dark',localStorage.getItem('kompres-theme')==='dark')}catch(e){}`,
+          }}
+        />
         <QueryClientProvider client={queryClient}>
           {children}
           <Toaster position="top-right" richColors />

@@ -45,9 +45,13 @@ export default function SaleReturnsPage() {
       setInvoiceSearch('');
     },
     escape: () => {
-      setSelectedSale(null);
-      setReturnItems([]);
-      setInvoiceSearch('');
+      if (selectedSale || returnItems.length || invoiceSearch) {
+        setSelectedSale(null);
+        setReturnItems([]);
+        setInvoiceSearch('');
+        return;
+      }
+      return false;
     },
   });
 
@@ -73,13 +77,13 @@ export default function SaleReturnsPage() {
     setLoading(true);
     try {
       const res = await salesService.listSales({ search: invoiceSearch.trim() }, accessToken!);
-      if (res.data.length === 0) {
+      if ((res?.data ?? []).length === 0) {
         toast.error('Faktur tidak ditemukan');
         setSelectedSale(null);
         setReturnItems([]);
         return;
       }
-      const sale = await salesService.getSale(res.data[0].id, accessToken!);
+      const sale = await salesService.getSale((res?.data ?? [])[0]?.id, accessToken!);
       setSelectedSale(sale);
       setReturnItems(
         (sale.items || []).map((item) => ({

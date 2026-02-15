@@ -34,7 +34,7 @@ export default function GiroPage() {
 
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
-    escape: () => bounceDialogOpen ? closeBounceDialog() : undefined,
+    escape: () => bounceDialogOpen ? closeBounceDialog() : false,
   });
 
   useEffect(() => {

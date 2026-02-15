@@ -77,8 +77,12 @@ export default function OrdersPage() {
     f4: () => handleSaveOrder(),
     f7: () => toast.info('Cetak belum tersedia'),
     escape: () => {
-      setSuggestions([]);
-      setSupplierId('');
+      if (suggestions.length > 0 || supplierId) {
+        setSuggestions([]);
+        setSupplierId('');
+        return;
+      }
+      return false;
     },
   });
 

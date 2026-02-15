@@ -47,9 +47,9 @@ export class CategoriesService {
    * Categories with parentId=null are roots, others are nested children.
    */
   async findAll(): Promise<CategoryTree[]> {
-    // Fetch all categories
+    // Fetch all categories sorted A-Z by name
     const allCategories = await this.prisma.category.findMany({
-      orderBy: [{ parentId: 'asc' }, { name: 'asc' }],
+      orderBy: { name: 'asc' },
     });
 
     // Build a map for quick lookup

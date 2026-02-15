@@ -56,19 +56,26 @@ export const paymentsService = {
       `/payments/receivables?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async getOutstandingAr(params?: PaginationQuery, token?: string): Promise<PaginatedResult<OutstandingInvoice>> {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.search) qs.set('search', params.search);
-    const res = await apiClient.get<{ data: OutstandingInvoice[]; meta: PaginatedResult<OutstandingInvoice>['meta'] }>(
+    if (params?.search) qs.set('customerId', params.search);
+    const res = await apiClient.get<{ data: any[]; meta: PaginatedResult<OutstandingInvoice>['meta'] }>(
       `/payments/receivables/outstanding?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    const data = (res?.data ?? []).map((inv: any) => ({
+      ...inv,
+      date: inv.date || inv.saleDate || inv.purchaseDate || '',
+      paid: String(inv.paid ?? inv.totalPaid ?? 0),
+      remaining: String(inv.remaining ?? inv.outstanding ?? 0),
+      total: String(inv.total ?? 0),
+    }));
+    return { data, meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async payReceivable(
@@ -101,19 +108,26 @@ export const paymentsService = {
       `/payments/payables?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async getOutstandingAp(params?: PaginationQuery, token?: string): Promise<PaginatedResult<OutstandingInvoice>> {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.search) qs.set('search', params.search);
-    const res = await apiClient.get<{ data: OutstandingInvoice[]; meta: PaginatedResult<OutstandingInvoice>['meta'] }>(
+    if (params?.search) qs.set('supplierId', params.search);
+    const res = await apiClient.get<{ data: any[]; meta: PaginatedResult<OutstandingInvoice>['meta'] }>(
       `/payments/payables/outstanding?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    const data = (res?.data ?? []).map((inv: any) => ({
+      ...inv,
+      date: inv.date || inv.purchaseDate || inv.saleDate || '',
+      paid: String(inv.paid ?? inv.totalPaid ?? 0),
+      remaining: String(inv.remaining ?? inv.outstanding ?? 0),
+      total: String(inv.total ?? 0),
+    }));
+    return { data, meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async payPayable(
@@ -152,7 +166,7 @@ export const paymentsService = {
       data,
       { token },
     );
-    return res.data;
+    return res?.data;
   },
 
   async payPayableMulti(
@@ -169,7 +183,7 @@ export const paymentsService = {
       data,
       { token },
     );
-    return res.data;
+    return res?.data;
   },
 
   async batchSettleReceivables(
@@ -181,7 +195,7 @@ export const paymentsService = {
       data,
       { token },
     );
-    return res.data;
+    return res?.data;
   },
 
   // Giro
@@ -193,7 +207,7 @@ export const paymentsService = {
       `/payments/giros/receivables?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async getGirosPayable(params?: PaginationQuery, token?: string): Promise<PaginatedResult<Giro>> {
@@ -204,7 +218,7 @@ export const paymentsService = {
       `/payments/giros/payables?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createGiroReceivable(
@@ -212,7 +226,7 @@ export const paymentsService = {
     token?: string,
   ): Promise<Giro> {
     const res = await apiClient.post<{ message: string; data: Giro }>('/payments/giros/receivables', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async createGiroPayable(
@@ -220,26 +234,26 @@ export const paymentsService = {
     token?: string,
   ): Promise<Giro> {
     const res = await apiClient.post<{ message: string; data: Giro }>('/payments/giros/payables', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async clearGiroReceivable(id: string, token?: string): Promise<Giro> {
     const res = await apiClient.patch<{ message: string; data: Giro }>(`/payments/giros/receivables/${id}/clear`, {}, { token });
-    return res.data;
+    return res?.data;
   },
 
   async bounceGiroReceivable(id: string, reason: string, token?: string): Promise<Giro> {
     const res = await apiClient.patch<{ message: string; data: Giro }>(`/payments/giros/receivables/${id}/bounce`, { reason }, { token });
-    return res.data;
+    return res?.data;
   },
 
   async clearGiroPayable(id: string, token?: string): Promise<Giro> {
     const res = await apiClient.patch<{ message: string; data: Giro }>(`/payments/giros/payables/${id}/clear`, {}, { token });
-    return res.data;
+    return res?.data;
   },
 
   async bounceGiroPayable(id: string, reason: string, token?: string): Promise<Giro> {
     const res = await apiClient.patch<{ message: string; data: Giro }>(`/payments/giros/payables/${id}/bounce`, { reason }, { token });
-    return res.data;
+    return res?.data;
   },
 };

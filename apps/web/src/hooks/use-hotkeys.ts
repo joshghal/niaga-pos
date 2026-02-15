@@ -1,6 +1,7 @@
 import { useEffect, useCallback, useRef } from 'react';
 
-type HotkeyMap = Record<string, () => void>;
+type HotkeyHandler = () => unknown;
+type HotkeyMap = Record<string, HotkeyHandler>;
 
 function parseKey(combo: string) {
   const parts = combo.toLowerCase().split('+');
@@ -38,8 +39,8 @@ export function useHotkeys(hotkeys: HotkeyMap) {
         e.altKey === parsed.alt &&
         e.shiftKey === parsed.shift
       ) {
-        e.preventDefault();
-        handler();
+        const result = handler();
+        if (result !== false) e.preventDefault();
         return;
       }
     }

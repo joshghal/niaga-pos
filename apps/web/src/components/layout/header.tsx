@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { LogOut, KeyRound } from 'lucide-react';
+import { LogOut, KeyRound, Sun, Moon } from 'lucide-react';
 import { useAuthStore } from '@/hooks/use-auth';
 import { authService } from '@/services/auth.service';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ChangePasswordDialog } from '@/components/shared/change-password-dialog';
+import { getTheme, toggleTheme, type Theme } from '@/lib/theme';
 
 const roleLabels: Record<string, string> = {
   super_admin: 'Super Admin',
@@ -24,6 +25,16 @@ export function Header() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const logout = useAuthStore((s) => s.logout);
   const [pwDialogOpen, setPwDialogOpen] = useState(false);
+  const [theme, setThemeState] = useState<Theme>('light');
+
+  useEffect(() => {
+    setThemeState(getTheme());
+  }, []);
+
+  const handleToggleTheme = () => {
+    const next = toggleTheme();
+    setThemeState(next);
+  };
 
   const handleLogout = async () => {
     try {
@@ -47,6 +58,15 @@ export function Header() {
             </Badge>
           </>
         )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          onClick={handleToggleTheme}
+          aria-label={theme === 'light' ? 'Mode gelap' : 'Mode terang'}
+        >
+          {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+        </Button>
         <Button variant="ghost" size="sm" onClick={() => setPwDialogOpen(true)} aria-label="Ubah Password">
           <KeyRound className="mr-1 h-4 w-4" />
           Ubah Password

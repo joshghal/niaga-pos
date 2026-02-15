@@ -196,10 +196,8 @@ describe('P1-GAP-11: Product category filter', () => {
     render(<ProductsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Filter Kategori:')).toBeInTheDocument();
+      expect(screen.getByText('Semua Kelompok')).toBeInTheDocument();
     });
-
-    expect(screen.getByTestId('category-filter')).toBeInTheDocument();
   });
 
   it('passes categoryId param when filter is selected', async () => {

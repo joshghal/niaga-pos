@@ -64,7 +64,7 @@ export const salesService = {
 
   async getSale(id: string, token: string): Promise<Sale> {
     const res = await apiClient.get<{ message: string; data: Sale }>(`/sales/${id}`, { token });
-    return res.data;
+    return res?.data;
   },
 
   async listSales(params?: Record<string, string>, token?: string) {

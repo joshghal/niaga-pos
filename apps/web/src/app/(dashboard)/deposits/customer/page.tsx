@@ -42,7 +42,7 @@ export default function CustomerDepositsPage() {
   useHotkeys({
     f2: () => { if (selectedCustomerId) handleAdd(); },
     f7: () => toast.info('Cetak belum tersedia'),
-    escape: () => setDialogOpen(false),
+    escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 
   const columns: ColumnDef<CustomerDeposit>[] = [

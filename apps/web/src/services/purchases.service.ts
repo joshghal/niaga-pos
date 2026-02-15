@@ -28,7 +28,7 @@ export interface CreatePurchaseDto {
 export const purchasesService = {
   async createPurchase(dto: CreatePurchaseDto, token: string) {
     const res = await apiClient.post<{ message: string; data: { id: string; invoiceNumber: string } }>('/purchases', dto, { token });
-    return res.data;
+    return res?.data;
   },
 
   async getPurchase(id: string, token: string) {

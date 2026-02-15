@@ -60,11 +60,9 @@ export default function PosPage() {
     },
     'ctrl+b': () => setScannerMode((prev) => !prev),
     escape: () => {
-      if (searchOpen) {
-        setSearchOpen(false);
-      } else if (usePosStore.getState().items.length > 0) {
-        clear();
-      }
+      if (searchOpen) { setSearchOpen(false); return; }
+      if (usePosStore.getState().items.length > 0) { clear(); return; }
+      return false;
     },
   });
 
@@ -72,7 +70,7 @@ export default function PosPage() {
   useEffect(() => {
     if (!customerId) {
       customersService.getCustomers({ search: '0000', limit: 1 }, accessToken || '').then((res) => {
-        const umum = res.data.find((c) => c.code === '0000');
+        const umum = (res?.data ?? []).find((c) => c.code === '0000');
         if (umum) {
           setCustomerId(umum.id);
         }

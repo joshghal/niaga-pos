@@ -70,7 +70,7 @@ export default function NewPurchasePage() {
       trigger?.focus();
       trigger?.click();
     },
-    escape: () => router.back(),
+    escape: () => false,
   });
 
   // Pre-fill from PO conversion (orders page "Terima Barang")
@@ -103,7 +103,7 @@ export default function NewPurchasePage() {
   const fetchSuppliers = useCallback(async (search: string) => {
     try {
       const res = await suppliersService.getSuppliers({ search, limit: 20 }, accessToken || '');
-      return res.data.map((s) => ({
+      return (res?.data ?? []).map((s) => ({
         value: s.id,
         label: `${s.code} - ${s.name}`,
       }));

@@ -1,24 +1,26 @@
 'use client';
 
-import { useEffect, useCallback } from 'react';
-import { Plus, Pencil, Save, Trash2, X, Printer, FileSpreadsheet, LogOut } from 'lucide-react';
+import { useEffect, useCallback, useMemo } from 'react';
+import { Plus, Pencil, Save, Trash2, X, Printer, FileSpreadsheet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { getHotkeyMap } from '@/lib/hotkey-config';
+import { useWindowActive } from '@/components/window-manager/window-context';
 
 export type FormMode = 'view' | 'add' | 'edit';
 
 interface CRUDToolbarProps {
   mode: FormMode;
-  onAdd?: () => void;       // F2 - Tambah
-  onEdit?: () => void;      // F3 - Ubah
-  onSave?: () => void;      // F4 - Simpan
-  onDelete?: () => void;    // F5 - Hapus
-  onCancel?: () => void;    // F6 - Batal
-  onPrint?: () => void;     // F7 - Cetak
-  onExport?: () => void;    // F8 - Export
+  onAdd?: () => void;
+  onEdit?: () => void;
+  onSave?: () => void;
+  onDelete?: () => void;
+  onCancel?: () => void;
+  onPrint?: () => void;
+  onExport?: () => void;
   loading?: boolean;
-  canEdit?: boolean;       // Whether a row is selected for edit
-  canDelete?: boolean;     // Whether a row is selected for delete
+  canEdit?: boolean;
+  canDelete?: boolean;
   extraButtons?: React.ReactNode;
 }
 
@@ -37,29 +39,31 @@ export function CRUDToolbar({
   extraButtons,
 }: CRUDToolbarProps) {
   const isEditing = mode === 'add' || mode === 'edit';
+  const hk = useMemo(() => getHotkeyMap(), []);
+  const isWindowActive = useWindowActive();
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      // Allow F-keys even when focus is in input fields
-      if (e.key === 'F2' && !isEditing && onAdd) {
+      if (!isWindowActive) return;
+      if (e.key === hk.add && !isEditing && onAdd) {
         e.preventDefault();
         onAdd();
-      } else if (e.key === 'F3' && !isEditing && onEdit && canEdit) {
+      } else if (e.key === hk.edit && !isEditing && onEdit && canEdit) {
         e.preventDefault();
         onEdit();
-      } else if (e.key === 'F4' && isEditing && onSave && !loading) {
+      } else if (e.key === hk.save && isEditing && onSave && !loading) {
         e.preventDefault();
         onSave();
-      } else if (e.key === 'F5' && !isEditing && onDelete && canDelete) {
+      } else if (e.key === hk.delete && !isEditing && onDelete && canDelete) {
         e.preventDefault();
         onDelete();
-      } else if (e.key === 'F6' && isEditing && onCancel) {
+      } else if (e.key === hk.cancel && isEditing && onCancel) {
         e.preventDefault();
         onCancel();
-      } else if (e.key === 'F7' && !isEditing && onPrint) {
+      } else if (e.key === hk.print && !isEditing && onPrint) {
         e.preventDefault();
         onPrint();
-      } else if (e.key === 'F8' && !isEditing && onExport) {
+      } else if (e.key === hk.export && !isEditing && onExport) {
         e.preventDefault();
         onExport();
       } else if (e.key === 'Escape' && isEditing && onCancel) {
@@ -67,7 +71,7 @@ export function CRUDToolbar({
         onCancel();
       }
     },
-    [mode, isEditing, loading, onAdd, onEdit, onSave, onDelete, onCancel, onPrint, onExport, canEdit, canDelete],
+    [mode, isEditing, loading, onAdd, onEdit, onSave, onDelete, onCancel, onPrint, onExport, canEdit, canDelete, hk],
   );
 
   useEffect(() => {
@@ -77,7 +81,6 @@ export function CRUDToolbar({
 
   return (
     <div className="flex items-center gap-1 rounded-md border bg-muted/30 px-2 py-1.5">
-      {/* View mode buttons */}
       {onAdd && (
         <Button
           variant={isEditing ? 'ghost' : 'outline'}
@@ -88,7 +91,7 @@ export function CRUDToolbar({
         >
           <Plus className="h-3.5 w-3.5" />
           Tambah
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F2</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.add}</kbd>
         </Button>
       )}
       {onEdit && (
@@ -101,13 +104,12 @@ export function CRUDToolbar({
         >
           <Pencil className="h-3.5 w-3.5" />
           Ubah
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F3</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.edit}</kbd>
         </Button>
       )}
 
       <Separator orientation="vertical" className="mx-1 h-6" />
 
-      {/* Edit mode buttons */}
       {onSave && (
         <Button
           variant={isEditing ? 'default' : 'ghost'}
@@ -118,7 +120,7 @@ export function CRUDToolbar({
         >
           <Save className="h-3.5 w-3.5" />
           {loading ? 'Menyimpan...' : 'Simpan'}
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F4</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.save}</kbd>
         </Button>
       )}
       {onDelete && (
@@ -131,7 +133,7 @@ export function CRUDToolbar({
         >
           <Trash2 className="h-3.5 w-3.5" />
           Hapus
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F5</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.delete}</kbd>
         </Button>
       )}
       {onCancel && (
@@ -144,13 +146,12 @@ export function CRUDToolbar({
         >
           <X className="h-3.5 w-3.5" />
           Batal
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F6</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.cancel}</kbd>
         </Button>
       )}
 
       <Separator orientation="vertical" className="mx-1 h-6" />
 
-      {/* Action buttons */}
       {onPrint && (
         <Button
           variant="outline"
@@ -161,7 +162,7 @@ export function CRUDToolbar({
         >
           <Printer className="h-3.5 w-3.5" />
           Cetak
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F7</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.print}</kbd>
         </Button>
       )}
       {onExport && (
@@ -174,7 +175,7 @@ export function CRUDToolbar({
         >
           <FileSpreadsheet className="h-3.5 w-3.5" />
           Export
-          <kbd className="ml-1 text-[10px] text-muted-foreground">F8</kbd>
+          <kbd className="ml-1 text-[10px] opacity-60">{hk.export}</kbd>
         </Button>
       )}
 

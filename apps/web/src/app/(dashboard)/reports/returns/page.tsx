@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
@@ -14,13 +13,11 @@ type TabType = 'sales' | 'purchases';
 type GroupByOption = 'customer' | 'product' | 'operator' | 'supplier';
 
 export default function ReturnsReportPage() {
-  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>('sales');
   const [salesGroupBy, setSalesGroupBy] = useState<GroupByOption>('customer');
 
   useHotkeys({
     f7: () => window.print(),
-    escape: () => router.back(),
   });
   const [purchaseGroupBy, setPurchaseGroupBy] = useState<GroupByOption>('supplier');
 
@@ -43,7 +40,7 @@ export default function ReturnsReportPage() {
       {
         accessorKey: 'count',
         header: 'Jumlah Trx',
-        cell: ({ row }) => row.original.count.toLocaleString('id-ID'),
+        cell: ({ row }) => (row.original.count ?? 0).toLocaleString('id-ID'),
       },
       {
         accessorKey: 'total',

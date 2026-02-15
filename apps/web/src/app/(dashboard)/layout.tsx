@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/hooks/use-auth';
+import { useAuthStore, useAuthHydrated } from '@/hooks/use-auth';
 import { useIdleTimer } from '@/hooks/use-idle-timer';
 import { useIdleLock } from '@/hooks/use-idle-lock';
 import { authService } from '@/services/auth.service';
@@ -10,6 +10,7 @@ import { Sidebar } from '@/components/layout/sidebar';
 import { Header } from '@/components/layout/header';
 import { StatusBar } from '@/components/layout/status-bar';
 import { LockScreen } from '@/components/layout/lock-screen';
+import { WindowCanvas } from '@/components/window-manager/canvas';
 
 const IDLE_TIMEOUT = 5 * 60 * 1000; // 5 minutes
 
@@ -19,16 +20,17 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const hydrated = useAuthHydrated();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
   const [locked, setLocked] = useState(false);
   const [lockError, setLockError] = useState<string | undefined>();
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (hydrated && !isAuthenticated) {
       router.replace('/login');
     }
-  }, [isAuthenticated, router]);
+  }, [hydrated, isAuthenticated, router]);
 
   useIdleTimer({
     timeout: IDLE_TIMEOUT,
@@ -54,17 +56,21 @@ export default function DashboardLayout({
     }
   };
 
-  if (!isAuthenticated) {
+  if (!hydrated || !isAuthenticated) {
     return null;
   }
 
   return (
-    <div className="flex h-screen">
-      <Sidebar />
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <Header />
-        <main className="flex-1 overflow-auto p-4">{children}</main>
-        <StatusBar />
+    <>
+      <div className="flex h-screen">
+        <Sidebar />
+        <div className="flex flex-1 flex-col overflow-hidden">
+          <Header />
+          <main className="flex flex-1 overflow-hidden">
+            <WindowCanvas />
+          </main>
+          <StatusBar />
+        </div>
       </div>
       {locked && (
         <LockScreen
@@ -73,6 +79,6 @@ export default function DashboardLayout({
           error={lockError}
         />
       )}
-    </div>
+    </>
   );
 }

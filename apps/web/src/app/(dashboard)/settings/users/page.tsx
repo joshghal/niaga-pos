@@ -1,25 +1,21 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ColumnDef } from '@tanstack/react-table';
 import { useAuthStore } from '@/hooks/use-auth';
 import { usersService, User, PermissionOverride } from '@/services/users.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
-import { DataTable } from '@/components/shared/data-table';
+import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Search, KeyRound, Shield } from 'lucide-react';
 
-const roleOptions = [
+// ── Role options ────────────────────────────────────────────────────────────
+const ROLE_OPTIONS = [
   { value: 'super_admin', label: 'Super Admin' },
   { value: 'admin', label: 'Admin' },
   { value: 'cashier', label: 'Kasir' },
@@ -37,186 +33,213 @@ const roleBadgeColors: Record<string, string> = {
   viewer: 'bg-gray-100 text-gray-800',
 };
 
-const userSchema = z.object({
-  uid: z.string().min(1, 'User ID wajib diisi'),
-  fullName: z.string().min(1, 'Nama lengkap wajib diisi'),
-  password: z.string().optional(),
-  role: z.string().min(1, 'Role wajib dipilih'),
-  isActive: z.boolean().optional(),
-});
+// ── Column definitions ────────────────────────────────────────────────────────
+const COLUMNS: ColDef[] = [
+  { key: 'uid', label: 'User ID', width: 130, frozen: true, type: 'text', required: true },
+  { key: 'fullName', label: 'Nama', width: 200, frozen: true, type: 'text', required: true },
+  { key: 'role', label: 'Role', width: 130, type: 'select', required: true },
+  { key: 'isActive', label: 'Aktif', width: 70, type: 'checkbox' },
+  { key: 'password', label: 'Password', width: 150, type: 'text' },
+  { key: 'lastLoginAt', label: 'Login Terakhir', width: 150, type: 'text', readOnly: true },
+];
 
-type UserFormData = z.infer<typeof userSchema>;
+const resources = [
+  'pos', 'purchases', 'sales-returns', 'purchase-returns', 'receivables',
+  'payables', 'cashbook', 'giro', 'products', 'customers', 'suppliers',
+  'categories', 'reports', 'settings', 'users',
+];
+const actions = ['read', 'create', 'update', 'delete'];
+
+function userToRow(u: User): RowData {
+  return {
+    _id: u.id,
+    uid: u.uid,
+    fullName: u.fullName,
+    role: u.role,
+    isActive: u.isActive,
+    password: '',
+    lastLoginAt: u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('id-ID') : '-',
+  };
+}
 
 export default function UsersPage() {
   const { accessToken } = useAuthStore();
-  const user = useAuthStore((s) => s.user);
-  const [mode, setMode] = useState<FormMode>('view');
+  const currentUser = useAuthStore((s) => s.user);
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+
+  // Grid state
+  const [rows, setRows] = useState<RowData[]>([]);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editBuffer, setEditBuffer] = useState<RowData | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [users, setUsers] = useState<User[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedUser, setSelectedUser] = useState<User | null>(null);
+
+  // Dialogs
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [resetPwDialogOpen, setResetPwDialogOpen] = useState(false);
   const [resetPwValue, setResetPwValue] = useState('');
   const [permissionsDialogOpen, setPermissionsDialogOpen] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, Record<string, boolean>>>({});
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<UserFormData>({
-    resolver: zodResolver(userSchema),
-    defaultValues: { isActive: true, role: 'cashier' },
-  });
+  const mode: FormMode = editingRowId
+    ? editingRowId === '__new__'
+      ? 'add'
+      : 'edit'
+    : 'view';
 
-  const isActive = watch('isActive');
-  const roleValue = watch('role');
-
-  const fetchUsers = async (page = 1) => {
-    if (!accessToken) return;
-    setLoading(true);
-    try {
-      const result = await usersService.getUsers({ page, limit: 20, search: searchValue || undefined }, accessToken);
-      setUsers(result.data);
-      setPagination(result.meta);
-    } catch {
-      toast.error('Gagal memuat daftar user');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { fetchUsers(); }, [accessToken]);
-
-  const handleSearch = (value: string) => {
-    setSearchValue(value);
-  };
+  // ── Data loading ──────────────────────────────────────────────────────────
+  const loadUsers = useCallback(
+    async (pageNum: number, append = false) => {
+      if (!accessToken) return;
+      try {
+        if (append) setLoadingMore(true);
+        else setLoading(true);
+        const result = await usersService.getUsers(
+          { page: pageNum, limit: 50, search: searchValue || undefined },
+          accessToken,
+        );
+        const newRows = result.data.map(userToRow);
+        if (append) {
+          setRows((prev) => [...prev, ...newRows]);
+        } else {
+          setRows(newRows);
+        }
+        setTotal(result.meta.total);
+        setHasMore(pageNum < result.meta.totalPages);
+        setPage(pageNum);
+      } catch {
+        toast.error('Gagal memuat daftar user');
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [accessToken, searchValue],
+  );
 
   useEffect(() => {
-    const timer = setTimeout(() => fetchUsers(), 300);
-    return () => clearTimeout(timer);
-  }, [searchValue]);
+    loadUsers(1);
+  }, [loadUsers]);
 
-  const handleAdd = () => {
-    setSelectedUser(null);
-    reset({ uid: '', fullName: '', password: '', role: 'cashier', isActive: true });
-    setMode('add');
-  };
+  const loadMore = useCallback(() => {
+    if (!loadingMore && hasMore) {
+      loadUsers(page + 1, true);
+    }
+  }, [loadUsers, page, hasMore, loadingMore]);
 
-  const handleEdit = () => {
-    if (!selectedUser) return;
-    reset({
-      uid: selectedUser.uid,
-      fullName: selectedUser.fullName,
+  // ── CRUD handlers ─────────────────────────────────────────────────────────
+  const handleAdd = useCallback(() => {
+    const newRow: RowData = {
+      _id: '__new__',
+      uid: '',
+      fullName: '',
+      role: 'cashier',
+      isActive: true,
       password: '',
-      role: selectedUser.role,
-      isActive: selectedUser.isActive,
-    });
-    setMode('edit');
-  };
+      lastLoginAt: '-',
+    };
+    setRows((prev) => [...prev, newRow]);
+    setSelectedRowId('__new__');
+    setEditingRowId('__new__');
+    setEditBuffer({ ...newRow });
+  }, []);
 
-  const handleCancel = () => {
-    setMode('view');
-    setSelectedUser(null);
-  };
+  const handleEdit = useCallback(() => {
+    if (!selectedRowId || selectedRowId === '__new__') return;
+    const row = rows.find((r) => r._id === selectedRowId);
+    if (!row) return;
+    setEditingRowId(selectedRowId);
+    setEditBuffer({ ...row, password: '' });
+  }, [selectedRowId, rows]);
 
-  const handleSave = handleSubmit(async (data) => {
-    if (!accessToken) return;
-    setLoading(true);
+  const handleCancel = useCallback(() => {
+    if (editingRowId === '__new__') {
+      setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+    }
+    setEditingRowId(null);
+    setEditBuffer(null);
+  }, [editingRowId]);
+
+  const handleSave = useCallback(async () => {
+    if (!editBuffer || !accessToken) return;
+
+    const { uid, fullName, role, isActive, password } = editBuffer;
+    if (!uid || !fullName || !role) {
+      toast.error('User ID, Nama, dan Role wajib diisi');
+      return;
+    }
+
     try {
-      if (mode === 'add') {
-        if (!data.password || data.password.length < 4) {
+      setLoading(true);
+      if (editingRowId === '__new__') {
+        if (!password || String(password).length < 4) {
           toast.error('Password minimal 4 karakter');
           setLoading(false);
           return;
         }
-        await usersService.createUser({
-          uid: data.uid,
-          fullName: data.fullName,
-          password: data.password,
-          role: data.role,
-          isActive: data.isActive,
-        }, accessToken);
+        await usersService.createUser(
+          { uid: String(uid), fullName: String(fullName), password: String(password), role: String(role), isActive: !!isActive },
+          accessToken,
+        );
         toast.success('User berhasil ditambahkan');
-      } else if (mode === 'edit' && selectedUser) {
-        await usersService.updateUser(selectedUser.id, {
-          fullName: data.fullName,
-          role: data.role,
-          isActive: data.isActive,
-        }, accessToken);
+      } else {
+        await usersService.updateUser(
+          editingRowId!,
+          { fullName: String(fullName), role: String(role), isActive: !!isActive },
+          accessToken,
+        );
         toast.success('User berhasil diperbarui');
       }
-      setMode('view');
-      fetchUsers();
+      setEditingRowId(null);
+      setEditBuffer(null);
+      setSelectedRowId(null);
+      loadUsers(1);
     } catch (err: any) {
       toast.error(err.message || 'Gagal menyimpan');
     } finally {
       setLoading(false);
     }
-  });
+  }, [editBuffer, editingRowId, accessToken, loadUsers]);
 
-  const handleDelete = () => {
-    if (!selectedUser) return;
-    setDeleteDialogOpen(true);
-  };
-
-  const confirmDelete = async () => {
-    if (!selectedUser || !accessToken) return;
+  const confirmDelete = useCallback(async () => {
+    if (!selectedRowId || !accessToken) return;
     try {
-      await usersService.deleteUser(selectedUser.id, accessToken);
+      await usersService.deleteUser(selectedRowId, accessToken);
       toast.success('User berhasil dinonaktifkan');
       setDeleteDialogOpen(false);
-      setSelectedUser(null);
-      fetchUsers();
+      setSelectedRowId(null);
+      loadUsers(1);
     } catch (err: any) {
       toast.error(err.message || 'Gagal menghapus');
     }
-  };
+  }, [selectedRowId, accessToken, loadUsers]);
 
-  const handleResetPassword = async () => {
-    if (!selectedUser || !accessToken || resetPwValue.length < 4) {
+  // ── Reset password ────────────────────────────────────────────────────────
+  const handleResetPassword = useCallback(async () => {
+    if (!selectedRowId || !accessToken || resetPwValue.length < 4) {
       toast.error('Password minimal 4 karakter');
       return;
     }
     try {
-      await usersService.resetPassword(selectedUser.id, resetPwValue, accessToken);
+      await usersService.resetPassword(selectedRowId, resetPwValue, accessToken);
       toast.success('Password berhasil direset');
       setResetPwDialogOpen(false);
       setResetPwValue('');
     } catch (err: any) {
       toast.error(err.message || 'Gagal reset password');
     }
-  };
+  }, [selectedRowId, accessToken, resetPwValue]);
 
-  const resources = [
-    'pos',
-    'purchases',
-    'sales-returns',
-    'purchase-returns',
-    'receivables',
-    'payables',
-    'cashbook',
-    'giro',
-    'products',
-    'customers',
-    'suppliers',
-    'categories',
-    'reports',
-    'settings',
-    'users',
-  ];
-
-  const actions = ['read', 'create', 'update', 'delete'];
-
-  const handleOpenPermissions = async () => {
-    if (!selectedUser || !accessToken) return;
+  // ── Permissions ───────────────────────────────────────────────────────────
+  const handleOpenPermissions = useCallback(async () => {
+    if (!selectedRowId || !accessToken) return;
     try {
-      const result = await usersService.getPermissions(selectedUser.id, accessToken);
+      const result = await usersService.getPermissions(selectedRowId, accessToken);
       const permsMap: Record<string, Record<string, boolean>> = {};
       result.data.forEach((p: PermissionOverride) => {
         if (!permsMap[p.resource]) permsMap[p.resource] = {};
@@ -227,24 +250,24 @@ export default function UsersPage() {
     } catch (err: any) {
       toast.error(err.message || 'Gagal memuat permissions');
     }
-  };
+  }, [selectedRowId, accessToken]);
 
-  const handleSavePermissions = async () => {
-    if (!selectedUser || !accessToken) return;
+  const handleSavePermissions = useCallback(async () => {
+    if (!selectedRowId || !accessToken) return;
     const permList: Array<{ resource: string; action: string; granted: boolean }> = [];
-    Object.entries(permissions).forEach(([resource, actions]) => {
-      Object.entries(actions).forEach(([action, granted]) => {
+    Object.entries(permissions).forEach(([resource, acts]) => {
+      Object.entries(acts).forEach(([action, granted]) => {
         permList.push({ resource, action, granted });
       });
     });
     try {
-      await usersService.updatePermissions(selectedUser.id, permList, accessToken);
+      await usersService.updatePermissions(selectedRowId, permList, accessToken);
       toast.success('Permissions berhasil diperbarui');
       setPermissionsDialogOpen(false);
     } catch (err: any) {
       toast.error(err.message || 'Gagal menyimpan permissions');
     }
-  };
+  }, [selectedRowId, accessToken, permissions]);
 
   const togglePermission = (resource: string, action: string) => {
     setPermissions((prev) => {
@@ -255,136 +278,157 @@ export default function UsersPage() {
     });
   };
 
-  const columns: ColumnDef<User>[] = [
-    { accessorKey: 'uid', header: 'User ID' },
-    { accessorKey: 'fullName', header: 'Nama Lengkap' },
-    {
-      accessorKey: 'role',
-      header: 'Role',
-      cell: ({ row }) => {
-        const role = row.getValue('role') as string;
-        const label = roleOptions.find((r) => r.value === role)?.label || role;
-        return <Badge className={roleBadgeColors[role] || ''}>{label}</Badge>;
-      },
-    },
-    {
-      accessorKey: 'isActive',
-      header: 'Status',
-      cell: ({ row }) => (
-        <Badge variant={row.getValue('isActive') ? 'default' : 'secondary'}>
-          {row.getValue('isActive') ? 'Aktif' : 'Nonaktif'}
-        </Badge>
-      ),
-    },
-    {
-      accessorKey: 'lastLoginAt',
-      header: 'Login Terakhir',
-      cell: ({ row }) => {
-        const val = row.getValue('lastLoginAt') as string | null;
-        return val ? new Date(val).toLocaleString('id-ID') : '-';
-      },
-    },
-  ];
+  // ── Buffer update ─────────────────────────────────────────────────────────
+  const handleUpdateBuffer = useCallback((key: string, value: string | number | boolean) => {
+    setEditBuffer((prev) => (prev ? { ...prev, [key]: value } : null));
+  }, []);
 
-  const isSuperAdmin = user?.role === 'super_admin';
+  // ── Cell override ─────────────────────────────────────────────────────────
+  const renderCellOverride = useCallback(
+    (row: RowData, col: ColDef, editing: boolean): ReactNode | undefined => {
+      // role — select
+      if (col.key === 'role') {
+        const val = editing ? String(editBuffer?.role ?? 'cashier') : String(row.role ?? 'cashier');
+        if (!editing) {
+          const label = ROLE_OPTIONS.find((r) => r.value === val)?.label ?? val;
+          return <Badge className={`text-[10px] ${roleBadgeColors[val] || ''}`}>{label}</Badge>;
+        }
+        return (
+          <select
+            className="h-7 w-full border-0 bg-transparent px-1 pr-5 text-xs outline-none"
+            value={val}
+            onChange={(e) => handleUpdateBuffer('role', e.target.value)}
+          >
+            {ROLE_OPTIONS.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        );
+      }
+
+      // password — only visible/editable when adding new
+      if (col.key === 'password') {
+        if (editingRowId !== '__new__') {
+          return <span className="block px-2 text-xs text-muted-foreground">***</span>;
+        }
+        if (!editing) {
+          return <span className="block px-2 text-xs text-muted-foreground">-</span>;
+        }
+        return (
+          <input
+            className="h-7 w-full border-0 bg-transparent px-2 text-xs outline-none focus:ring-1 focus:ring-primary"
+            type="password"
+            value={String(editBuffer?.password ?? '')}
+            onChange={(e) => handleUpdateBuffer('password', e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSave();
+              if (e.key === 'Escape') handleCancel();
+            }}
+            placeholder="Min. 4 karakter"
+          />
+        );
+      }
+
+      // uid — read-only in edit mode (only editable in add)
+      if (col.key === 'uid' && editing && editingRowId !== '__new__') {
+        return (
+          <span className="block truncate px-2 text-xs text-muted-foreground">
+            {String(editBuffer?.uid ?? '')}
+          </span>
+        );
+      }
+
+      return undefined;
+    },
+    [editBuffer, editingRowId, handleUpdateBuffer, handleSave, handleCancel],
+  );
+
+  const selectedName = rows.find((r) => r._id === selectedRowId)?.fullName ?? '';
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Manajemen Pengguna</h1>
-
+    <div className="flex h-full flex-col gap-1.5 p-3">
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}
-        onEdit={selectedUser ? handleEdit : undefined}
+        onEdit={handleEdit}
         onSave={handleSave}
-        onDelete={selectedUser && isSuperAdmin ? handleDelete : undefined}
+        onDelete={isSuperAdmin ? () => setDeleteDialogOpen(true) : undefined}
         onCancel={handleCancel}
-        canEdit={!!selectedUser}
-        canDelete={!!selectedUser && isSuperAdmin}
         loading={loading}
+        canEdit={!!selectedRowId && selectedRowId !== '__new__'}
+        canDelete={!!selectedRowId && selectedRowId !== '__new__' && isSuperAdmin}
+        extraButtons={
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Cari user..."
+                value={searchValue}
+                onChange={(e) => setSearchValue(e.target.value)}
+                className="h-7 w-48 pl-7 text-xs"
+              />
+            </div>
+            {isSuperAdmin && selectedRowId && selectedRowId !== '__new__' && mode === 'view' && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={() => setResetPwDialogOpen(true)}
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Reset Password
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs"
+                  onClick={handleOpenPermissions}
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  Permissions
+                </Button>
+              </>
+            )}
+          </div>
+        }
       />
 
-      {mode !== 'view' ? (
-        <Card className="p-6">
-          <form onSubmit={handleSave} className="grid grid-cols-2 gap-4">
-            <div>
-              <Label htmlFor="uid">User ID</Label>
-              <Input id="uid" {...register('uid')} disabled={mode === 'edit'} />
-              {errors.uid && <p className="text-sm text-destructive mt-1">{errors.uid.message}</p>}
-            </div>
-            <div>
-              <Label htmlFor="fullName">Nama Lengkap</Label>
-              <Input id="fullName" {...register('fullName')} />
-              {errors.fullName && <p className="text-sm text-destructive mt-1">{errors.fullName.message}</p>}
-            </div>
-            {mode === 'add' && (
-              <div>
-                <Label htmlFor="password">Password</Label>
-                <Input id="password" type="password" {...register('password')} />
-              </div>
-            )}
-            <div>
-              <Label>Role</Label>
-              <Select value={roleValue} onValueChange={(v) => setValue('role', v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {roleOptions.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2 pt-6">
-              <Checkbox
-                id="isActive"
-                checked={isActive}
-                onCheckedChange={(checked) => setValue('isActive', !!checked)}
-              />
-              <Label htmlFor="isActive">Aktif</Label>
-            </div>
-          </form>
-          {mode === 'edit' && isSuperAdmin && selectedUser && (
-            <div className="mt-4 pt-4 border-t flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setResetPwDialogOpen(true)}
-              >
-                Reset Password
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleOpenPermissions}
-              >
-                Edit Permissions
-              </Button>
-            </div>
-          )}
-        </Card>
-      ) : (
-        <DataTable
-          columns={columns}
-          data={users}
-          onRowClick={(row: User) => setSelectedUser(row)}
-          selectedRowId={selectedUser?.id}
-          pagination={pagination}
-          onPageChange={(page: number) => fetchUsers(page)}
-          loading={loading}
-          searchValue={searchValue}
-          onSearch={handleSearch}
-          searchPlaceholder="Cari user ID atau nama..."
-          getRowId={(row: User) => row.id}
-        />
-      )}
+      <SpreadsheetGrid
+        columns={COLUMNS}
+        rows={rows}
+        selectedRowId={selectedRowId}
+        editingRowId={editingRowId}
+        editBuffer={editBuffer}
+        onSelectRow={setSelectedRowId}
+        onStartEdit={(id) => {
+          setSelectedRowId(id);
+          const row = rows.find((r) => r._id === id);
+          if (row) {
+            setEditingRowId(id);
+            setEditBuffer({ ...row, password: '' });
+          }
+        }}
+        onUpdateBuffer={handleUpdateBuffer}
+        onSaveRow={handleSave}
+        onCancelEdit={handleCancel}
+        onLoadMore={loadMore}
+        loading={loading}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        renderCellOverride={renderCellOverride}
+        infoBar={<span>{total} pengguna</span>}
+      />
 
-      {/* Delete Confirmation */}
+      {/* Delete dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Nonaktifkan User</DialogTitle>
             <DialogDescription>
-              Apakah Anda yakin ingin menonaktifkan user &quot;{selectedUser?.fullName}&quot;?
+              Apakah Anda yakin ingin menonaktifkan user <strong>{selectedName}</strong>?
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -400,7 +444,7 @@ export default function UsersPage() {
           <DialogHeader>
             <DialogTitle>Reset Password</DialogTitle>
             <DialogDescription>
-              Reset password untuk user &quot;{selectedUser?.fullName}&quot;
+              Reset password untuk user <strong>{selectedName}</strong>
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
@@ -425,7 +469,7 @@ export default function UsersPage() {
           <DialogHeader>
             <DialogTitle>Edit Permissions</DialogTitle>
             <DialogDescription>
-              Atur hak akses untuk user &quot;{selectedUser?.fullName}&quot;
+              Atur hak akses untuk user <strong>{selectedName}</strong>
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">

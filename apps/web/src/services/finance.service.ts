@@ -62,8 +62,8 @@ export const financeService = {
   // Cash
   async getCash(params?: { from?: string; to?: string }, token?: string): Promise<{ data: CashTransaction[]; summary: CashSummary }> {
     const qs = new URLSearchParams();
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     return apiClient.get(`/finance/cash?${qs.toString()}`, { token });
   },
 
@@ -72,7 +72,7 @@ export const financeService = {
     token?: string,
   ): Promise<CashTransaction> {
     const res = await apiClient.post<{ message: string; data: CashTransaction }>('/finance/cash', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deleteCash(id: string, token?: string): Promise<void> {
@@ -84,13 +84,13 @@ export const financeService = {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     const res = await apiClient.get<{ data: Expense[]; meta: PaginatedResult<Expense>['meta'] }>(
       `/finance/expenses?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createExpense(
@@ -98,7 +98,7 @@ export const financeService = {
     token?: string,
   ): Promise<Expense> {
     const res = await apiClient.post<{ message: string; data: Expense }>('/finance/expenses', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deleteExpense(id: string, token?: string): Promise<void> {
@@ -114,7 +114,7 @@ export const financeService = {
       `/finance/cashier-deposits?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createCashierDeposit(
@@ -122,7 +122,7 @@ export const financeService = {
     token?: string,
   ): Promise<CashierDeposit> {
     const res = await apiClient.post<{ message: string; data: CashierDeposit }>('/finance/cashier-deposits', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   // Customer Deposits
@@ -135,7 +135,7 @@ export const financeService = {
     token?: string,
   ): Promise<CustomerDeposit> {
     const res = await apiClient.post<{ message: string; data: CustomerDeposit }>('/finance/customer-deposits', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   // Commissions
@@ -147,7 +147,7 @@ export const financeService = {
       `/finance/commissions?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createCommission(
@@ -155,6 +155,6 @@ export const financeService = {
     token?: string,
   ): Promise<CommissionPayment> {
     const res = await apiClient.post<{ message: string; data: CommissionPayment }>('/finance/commissions', data, { token });
-    return res.data;
+    return res?.data;
   },
 };

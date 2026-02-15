@@ -11,6 +11,18 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/categories',
 }));
 
+jest.mock('@/lib/hotkey-config', () => ({
+  getHotkeyMap: () => ({
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  }),
+  DEFAULT_HOTKEY_MAP: {
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  },
+  saveHotkeyMap: jest.fn(),
+}));
+
 const mockState = {
   accessToken: 'test-token',
   user: { id: '1', role: 'admin', fullName: 'Admin' },
@@ -27,20 +39,18 @@ jest.mock('@/hooks/use-auth', () => ({
   ),
 }));
 
-jest.mock('@/hooks/use-hotkeys', () => ({ useHotkeys: jest.fn() }));
-
 jest.mock('@/services/categories.service', () => ({
   categoriesService: {
     getCategories: jest.fn().mockResolvedValue({
       data: [
-        { id: 1, name: 'Makanan', description: 'Makanan ringan', parentId: null, _count: { products: 5, customers: 2 } },
-        { id: 2, name: 'Snack', description: 'Sub-snack', parentId: 1, _count: { products: 3, customers: 0 } },
+        { id: 1, code: 'MKN', name: 'Makanan', description: 'Makanan ringan', parentId: null, parent: null, _count: { products: 5, customers: 2 } },
+        { id: 2, code: 'SNK', name: 'Snack', description: 'Sub-snack', parentId: 1, parent: { name: 'Makanan' }, _count: { products: 3, customers: 0 } },
       ],
-      meta: { total: 2, page: 1, limit: 20, totalPages: 1 },
+      meta: { total: 2, page: 1, limit: 200, totalPages: 1 },
     }),
-    createCategory: jest.fn().mockResolvedValue({ id: 3, name: 'New' }),
-    updateCategory: jest.fn().mockResolvedValue({ id: 1, name: 'Updated' }),
-    deleteCategory: jest.fn().mockResolvedValue(undefined),
+    createCategory: jest.fn(),
+    updateCategory: jest.fn(),
+    deleteCategory: jest.fn(),
   },
 }));
 
@@ -49,20 +59,26 @@ describe('CategoriesPage', () => {
 
   it('renders page title', async () => {
     render(<CategoriesPage />);
-    expect(screen.getByText('Data Kategori')).toBeInTheDocument();
+    expect(screen.getByText('Data Kelompok Barang')).toBeInTheDocument();
   });
 
-  it('renders parent category selector in the form', async () => {
-    render(<CategoriesPage />);
-    expect(screen.getByText('Kategori Induk')).toBeInTheDocument();
-  });
-
-  it('shows indentation for child categories', async () => {
+  it('loads category data', async () => {
+    const { categoriesService } = require('@/services/categories.service');
     render(<CategoriesPage />);
     await waitFor(() => {
-      expect(screen.getByText('Makanan')).toBeInTheDocument();
-      // Child category shows with indent prefix
-      expect(screen.getByText(/└ Snack/)).toBeInTheDocument();
+      expect(categoriesService.getCategories).toHaveBeenCalled();
     });
+  });
+
+  it('shows column headers', () => {
+    render(<CategoriesPage />);
+    expect(screen.getByText('Kode')).toBeInTheDocument();
+    expect(screen.getByText('Nama')).toBeInTheDocument();
+    expect(screen.getByText('Induk')).toBeInTheDocument();
+  });
+
+  it('shows Tambah button in toolbar', () => {
+    render(<CategoriesPage />);
+    expect(screen.getByText('Tambah')).toBeInTheDocument();
   });
 });

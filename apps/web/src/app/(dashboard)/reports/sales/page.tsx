@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
@@ -13,13 +12,11 @@ import { useHotkeys } from '@/hooks/use-hotkeys';
 type GroupByOption = 'customer' | 'product' | 'operator' | 'salesman' | 'category' | 'daily' | 'detailed';
 
 export default function SalesReportPage() {
-  const router = useRouter();
   const [groupBy, setGroupBy] = useState<GroupByOption>('customer');
   const user = useAuthStore((s) => s.user);
 
   useHotkeys({
     f7: () => window.print(),
-    escape: () => router.back(),
   });
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
 
@@ -30,7 +27,7 @@ export default function SalesReportPage() {
       product: 'Barang',
       operator: 'Operator',
       salesman: 'Salesman',
-      category: 'Kategori',
+      category: 'Kelompok Barang',
       daily: 'Tanggal',
       detailed: 'Detail',
     };
@@ -43,7 +40,7 @@ export default function SalesReportPage() {
       {
         accessorKey: 'count',
         header: 'Jumlah Trx',
-        cell: ({ row }) => row.original.count.toLocaleString('id-ID'),
+        cell: ({ row }) => (row.original.count ?? 0).toLocaleString('id-ID'),
       },
       {
         accessorKey: 'total',
@@ -205,7 +202,7 @@ export default function SalesReportPage() {
         <div className="flex items-center space-x-1.5">
           <RadioGroupItem value="category" id="category" />
           <Label htmlFor="category" className="cursor-pointer text-sm font-normal">
-            Per Kategori
+            Per Kelompok
           </Label>
         </div>
         <div className="flex items-center space-x-1.5">

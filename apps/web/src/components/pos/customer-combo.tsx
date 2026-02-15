@@ -14,7 +14,7 @@ export function CustomerCombo() {
   const fetchCustomers = useCallback(async (search: string) => {
     try {
       const res = await customersService.getCustomers({ search, limit: 20 }, accessToken || '');
-      return res.data.map((c) => ({
+      return (res?.data ?? []).map((c) => ({
         value: c.id,
         label: `${c.code} - ${c.name}`,
       }));

@@ -34,10 +34,11 @@ export default function PriceCheckPage() {
     return () => clearTimeout(timer);
   }, [product]);
 
-  // ESC to clear
+  // ESC to clear (preventDefault so window doesn't close)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && product) {
+        e.preventDefault();
         setProduct(null);
         setBarcode('');
         inputRef.current?.focus();
@@ -45,7 +46,7 @@ export default function PriceCheckPage() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, []);
+  }, [product]);
 
   const handleSearch = async () => {
     if (!barcode.trim() || !accessToken) return;
@@ -56,8 +57,8 @@ export default function PriceCheckPage() {
         { search: barcode.trim(), limit: 1 },
         accessToken
       );
-      if (res.data.length > 0) {
-        const p = res.data[0];
+      if ((res?.data ?? []).length > 0) {
+        const p = (res?.data ?? [])[0];
         setProduct({
           code: p.code,
           name: p.name,

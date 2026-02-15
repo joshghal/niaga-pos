@@ -1,117 +1,145 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ColumnDef } from '@tanstack/react-table';
 import { useAuthStore } from '@/hooks/use-auth';
 import { salesmanService, Salesman, CommissionSummary } from '@/services/salesman.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
-import { DataTable } from '@/components/shared/data-table';
+import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 
-const salesmanSchema = z.object({
-  code: z.string().min(1, 'Kode salesman wajib diisi'),
-  name: z.string().min(1, 'Nama salesman wajib diisi'),
-  address: z.string().optional(),
-  phone: z.string().optional(),
-  commissionRate: z.string().min(1, 'Komisi wajib diisi'),
-});
+const PAGE_SIZE = 50;
 
-type SalesmanFormData = z.infer<typeof salesmanSchema>;
+const columns: ColDef[] = [
+  { key: 'code', label: 'Kode', width: 100, frozen: true, type: 'text', required: true },
+  { key: 'name', label: 'Nama', width: 200, frozen: true, type: 'text', required: true },
+  { key: 'address', label: 'Alamat', width: 250, type: 'text' },
+  { key: 'phone', label: 'Telepon', width: 130, type: 'text' },
+  { key: 'commissionRate', label: 'Komisi%', width: 100, type: 'number', required: true },
+];
+
+function salesmanToRow(s: Salesman): RowData {
+  return {
+    _id: s.id,
+    code: s.code,
+    name: s.name,
+    address: s.address || '',
+    phone: s.phone || '',
+    commissionRate: Number(s.commissionRate || 0),
+  };
+}
+
+function emptyRow(): RowData {
+  return { _id: '__new__', code: '', name: '', address: '', phone: '', commissionRate: 0 };
+}
 
 export default function SalesmanPage() {
   const { accessToken } = useAuthStore();
-  const [mode, setMode] = useState<FormMode>('view');
+  const [rows, setRows] = useState<RowData[]>([]);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editBuffer, setEditBuffer] = useState<RowData | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [salesman, setSalesman] = useState<Salesman[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedSalesman, setSelectedSalesman] = useState<Salesman | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [commissionSummary, setCommissionSummary] = useState<CommissionSummary | null>(null);
+  const [commissionOpen, setCommissionOpen] = useState(false);
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<SalesmanFormData>({
-    resolver: zodResolver(salesmanSchema),
-  });
+  const mode: FormMode = editingRowId ? (editingRowId === '__new__' ? 'add' : 'edit') : 'view';
+  const selectedRow = rows.find((r) => r._id === selectedRowId);
+  const isUmum = selectedRow?.code === '0000';
 
-  useEffect(() => {
-    loadSalesman();
-  }, [pagination.page, searchValue]);
-
-  const loadSalesman = async () => {
+  const loadSalesman = useCallback(async (pageNum: number, append: boolean) => {
     try {
-      setLoading(true);
+      if (append) setLoadingMore(true); else setLoading(true);
       const result = await salesmanService.getSalesman(
-        { page: pagination.page, limit: pagination.limit, search: searchValue },
+        { page: pageNum, limit: PAGE_SIZE, search: searchValue },
         accessToken || undefined,
       );
-      setSalesman(result.data);
-      setPagination((prev) => ({ ...prev, total: result.meta.total, totalPages: result.meta.totalPages }));
+      const newRows = result.data.map(salesmanToRow);
+      setRows((prev) => append ? [...prev, ...newRows] : newRows);
+      setTotal(result.meta.total);
+      setHasMore(pageNum < result.meta.totalPages);
+      setPage(pageNum);
     } catch (error: any) {
       toast.error('Gagal memuat data salesman: ' + error.message);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
-  };
+  }, [accessToken, searchValue]);
 
-  const loadCommissionSummary = async (salesmanId: string) => {
+  useEffect(() => {
+    loadSalesman(1, false);
+  }, [searchValue]);
+
+  const loadMore = useCallback(() => {
+    if (!loadingMore && hasMore) loadSalesman(page + 1, true);
+  }, [loadingMore, hasMore, page, loadSalesman]);
+
+  const loadCommission = async (id: string) => {
     try {
-      const summary = await salesmanService.getCommissionSummary(salesmanId, accessToken || undefined);
+      const summary = await salesmanService.getCommissionSummary(id, accessToken || undefined);
       setCommissionSummary(summary);
     } catch {
       setCommissionSummary(null);
     }
   };
 
+  // ── CRUD handlers ──
   const handleAdd = () => {
-    setMode('add');
-    setSelectedSalesman(null);
+    const newRow = emptyRow();
+    setRows((prev) => [...prev, newRow]);
+    setSelectedRowId('__new__');
+    setEditingRowId('__new__');
+    setEditBuffer({ ...newRow });
     setCommissionSummary(null);
-    reset({
-      code: '',
-      name: '',
-      address: '',
-      phone: '',
-      commissionRate: '',
-    });
   };
 
   const handleEdit = () => {
-    if (!selectedSalesman) return;
-    setMode('edit');
-    reset({
-      code: selectedSalesman.code,
-      name: selectedSalesman.name,
-      address: selectedSalesman.address || '',
-      phone: selectedSalesman.phone || '',
-      commissionRate: selectedSalesman.commissionRate,
-    });
+    if (!selectedRowId || selectedRowId === '__new__') return;
+    const row = rows.find((r) => r._id === selectedRowId);
+    if (!row) return;
+    setEditingRowId(selectedRowId);
+    setEditBuffer({ ...row });
   };
 
-  const handleSave = async (data: SalesmanFormData) => {
+  const handleSave = async () => {
+    if (!editBuffer) return;
+    for (const col of columns) {
+      if (col.required && !col.readOnly && !editBuffer[col.key] && editBuffer[col.key] !== 0) {
+        toast.error(`${col.label} wajib diisi`);
+        return;
+      }
+    }
     try {
       setLoading(true);
-      if (mode === 'add') {
-        await salesmanService.createSalesman(data, accessToken || undefined);
+      const dto = {
+        code: String(editBuffer.code),
+        name: String(editBuffer.name),
+        address: String(editBuffer.address || ''),
+        phone: String(editBuffer.phone || ''),
+        commissionRate: String(editBuffer.commissionRate),
+      };
+      if (editingRowId === '__new__') {
+        await salesmanService.createSalesman(dto, accessToken || undefined);
         toast.success('Salesman berhasil ditambahkan');
-      } else if (mode === 'edit' && selectedSalesman) {
-        await salesmanService.updateSalesman(selectedSalesman.id, data, accessToken || undefined);
+      } else {
+        await salesmanService.updateSalesman(editingRowId!, dto, accessToken || undefined);
         toast.success('Salesman berhasil diubah');
       }
-      setMode('view');
-      loadSalesman();
+      setEditingRowId(null);
+      setEditBuffer(null);
+      setSelectedRowId(null);
+      loadSalesman(1, false);
     } catch (error: any) {
       toast.error('Gagal menyimpan salesman: ' + error.message);
     } finally {
@@ -119,23 +147,29 @@ export default function SalesmanPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!selectedSalesman) return;
+  const handleCancel = () => {
+    if (editingRowId === '__new__') {
+      setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+    }
+    setEditingRowId(null);
+    setEditBuffer(null);
+  };
 
-    // Protect UMUM salesman (code="0000")
-    if (selectedSalesman.code === '0000') {
+  const handleDelete = async () => {
+    if (!selectedRowId) return;
+    const row = rows.find((r) => r._id === selectedRowId);
+    if (row?.code === '0000') {
       toast.error('Salesman UMUM tidak dapat dihapus');
       setDeleteDialogOpen(false);
       return;
     }
-
     try {
       setLoading(true);
-      await salesmanService.deleteSalesman(selectedSalesman.id, accessToken || undefined);
+      await salesmanService.deleteSalesman(selectedRowId, accessToken || undefined);
       toast.success('Salesman berhasil dihapus');
-      setSelectedSalesman(null);
+      setSelectedRowId(null);
       setDeleteDialogOpen(false);
-      loadSalesman();
+      loadSalesman(1, false);
     } catch (error: any) {
       toast.error('Gagal menghapus salesman: ' + error.message);
     } finally {
@@ -143,196 +177,128 @@ export default function SalesmanPage() {
     }
   };
 
-  const handleCancel = () => {
-    setMode('view');
-    setSelectedSalesman(null);
-    reset();
+  const handleSelectRow = (id: string) => {
+    setSelectedRowId(id);
+    if (id !== '__new__') loadCommission(id);
   };
 
-  const handleRowClick = (salesman: Salesman) => {
-    if (mode === 'view') {
-      setSelectedSalesman(salesman);
-      reset({
-        code: salesman.code,
-        name: salesman.name,
-        address: salesman.address || '',
-        phone: salesman.phone || '',
-        commissionRate: salesman.commissionRate,
-      });
-      loadCommissionSummary(salesman.id);
+  // UMUM protection: make code read-only when editing row with code === '0000'
+  const renderCellOverride = (row: RowData, col: ColDef, editing: boolean): ReactNode | undefined => {
+    if (editing && col.key === 'code' && row.code === '0000') {
+      return (
+        <span className="block truncate px-2 text-xs text-muted-foreground">
+          {String(editBuffer?.code || row.code)}
+        </span>
+      );
     }
+    return undefined;
   };
-
-  const columns: ColumnDef<Salesman>[] = [
-    {
-      accessorKey: 'code',
-      header: 'Kode',
-      cell: ({ row }) => <span className="font-mono text-xs">{row.original.code}</span>,
-    },
-    {
-      accessorKey: 'name',
-      header: 'Nama',
-    },
-    {
-      accessorKey: 'address',
-      header: 'Alamat',
-      cell: ({ row }) => row.original.address || '-',
-    },
-    {
-      accessorKey: 'phone',
-      header: 'Telepon',
-      cell: ({ row }) => row.original.phone || '-',
-    },
-    {
-      accessorKey: 'commissionRate',
-      header: 'Komisi (%)',
-      cell: ({ row }) => Number(row.original.commissionRate).toLocaleString('id-ID'),
-    },
-    {
-      accessorKey: 'isActive',
-      header: 'Status',
-      cell: ({ row }) => (row.original.isActive ? 'Aktif' : 'Non-Aktif'),
-    },
-  ];
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Data Salesman</h1>
-      </div>
-
-      {/* Toolbar */}
+    <div className="flex h-full flex-col gap-1.5 p-3">
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}
         onEdit={handleEdit}
-        onSave={handleSubmit(handleSave)}
+        onSave={handleSave}
         onDelete={() => setDeleteDialogOpen(true)}
         onCancel={handleCancel}
         loading={loading}
-        canEdit={!!selectedSalesman}
-        canDelete={!!selectedSalesman && selectedSalesman.code !== '0000'}
+        canEdit={!!selectedRowId && selectedRowId !== '__new__'}
+        canDelete={!!selectedRowId && selectedRowId !== '__new__' && !isUmum}
+        extraButtons={
+          <Input
+            placeholder="Cari kode, nama, atau telepon..."
+            value={searchValue}
+            onChange={(e) => setSearchValue(e.target.value)}
+            className="h-7 w-56 text-xs"
+            disabled={!!editingRowId}
+          />
+        }
       />
 
-      {/* Data Grid */}
       <div className="flex-1 overflow-hidden">
-        <DataTable
-          data={salesman}
+        <SpreadsheetGrid
           columns={columns}
+          rows={rows}
+          selectedRowId={selectedRowId}
+          editingRowId={editingRowId}
+          editBuffer={editBuffer}
+          onSelectRow={handleSelectRow}
+          onStartEdit={(id) => {
+              setSelectedRowId(id);
+              const row = rows.find((r) => r._id === id);
+              if (row) { setEditingRowId(id); setEditBuffer({ ...row }); }
+            }}
+          onUpdateBuffer={(key, value) => setEditBuffer((prev) => prev ? { ...prev, [key]: value } : null)}
+          onSaveRow={handleSave}
+          onCancelEdit={handleCancel}
+          onLoadMore={loadMore}
           loading={loading}
-          pagination={pagination}
-          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
-          searchValue={searchValue}
-          onSearch={setSearchValue}
-          searchPlaceholder="Cari kode, nama, atau telepon..."
-          onRowClick={handleRowClick}
-          selectedRowId={selectedSalesman?.id}
-          getRowId={(row) => row.id}
-          compact
-          className="h-[350px]"
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          renderCellOverride={renderCellOverride}
+          infoBar={<span>{total} salesman</span>}
         />
       </div>
 
-      {/* Edit Form */}
-      <Card className="p-4">
-        <h3 className="mb-3 text-sm font-semibold">Detail Salesman</h3>
-        <div className="grid grid-cols-3 gap-3">
-          {/* Row 1 */}
-          <div className="space-y-1">
-            <Label htmlFor="code">Kode Salesman *</Label>
-            <Input
-              id="code"
-              {...register('code')}
-              disabled={mode === 'view' || (mode === 'edit' && selectedSalesman?.code === '0000')}
-              className={errors.code ? 'border-red-500' : ''}
-            />
-            {errors.code && <p className="text-xs text-red-500">{errors.code.message}</p>}
-          </div>
-
-          <div className="col-span-2 space-y-1">
-            <Label htmlFor="name">Nama Salesman *</Label>
-            <Input
-              id="name"
-              {...register('name')}
-              disabled={mode === 'view'}
-              className={errors.name ? 'border-red-500' : ''}
-            />
-            {errors.name && <p className="text-xs text-red-500">{errors.name.message}</p>}
-          </div>
-
-          {/* Row 2 */}
-          <div className="col-span-2 space-y-1">
-            <Label htmlFor="address">Alamat</Label>
-            <Input id="address" {...register('address')} disabled={mode === 'view'} />
-          </div>
-
-          <div className="space-y-1">
-            <Label htmlFor="phone">Telepon</Label>
-            <Input id="phone" {...register('phone')} disabled={mode === 'view'} />
-          </div>
-
-          {/* Row 3 */}
-          <div className="space-y-1">
-            <Label htmlFor="commissionRate">Komisi (%) *</Label>
-            <Input
-              id="commissionRate"
-              {...register('commissionRate')}
-              disabled={mode === 'view'}
-              className={errors.commissionRate ? 'border-red-500' : ''}
-            />
-            {errors.commissionRate && <p className="text-xs text-red-500">{errors.commissionRate.message}</p>}
-          </div>
-        </div>
-
-        {selectedSalesman?.code === '0000' && (
-          <div className="mt-3 rounded-md bg-yellow-50 border border-yellow-200 p-2">
-            <p className="text-xs text-yellow-800">
-              <strong>Catatan:</strong> Salesman UMUM (0000) tidak dapat dihapus atau diubah kodenya.
-            </p>
-          </div>
-        )}
-
-        {selectedSalesman && (
-          <div className="mt-4 border-t pt-3">
-            <h4 className="text-sm font-semibold mb-2">Ringkasan Komisi</h4>
-            <div className="grid grid-cols-4 gap-3">
-              <div className="space-y-1">
-                <Label className="text-muted-foreground text-xs">Rate Komisi</Label>
-                <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
-                  {Number(selectedSalesman.commissionRate)}%
-                </div>
-              </div>
-              {commissionSummary ? (
-                <>
-                  <div className="space-y-1">
-                    <Label className="text-muted-foreground text-xs">Total Penjualan</Label>
-                    <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
-                      Rp {Number(commissionSummary.totalSales).toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-muted-foreground text-xs">Total Komisi</Label>
-                    <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
-                      Rp {Number(commissionSummary.totalCommission).toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-muted-foreground text-xs">Sisa Komisi</Label>
-                    <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
-                      Rp {Number(commissionSummary.remaining).toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="col-span-3 flex items-center text-sm text-muted-foreground">
-                  Komisi dihitung dari rate x total penjualan salesman
+      {/* Commission summary collapsible panel */}
+      {selectedRowId && selectedRowId !== '__new__' && (
+        <div className="rounded-md border bg-muted/30">
+          <button
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm font-semibold"
+            onClick={() => setCommissionOpen((v) => !v)}
+          >
+            {commissionOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            Ringkasan Komisi
+          </button>
+          {commissionOpen && (
+            <div className="px-3 pb-3">
+              {isUmum && (
+                <div className="mb-2 rounded-md bg-yellow-50 border border-yellow-200 p-2">
+                  <p className="text-xs text-yellow-800">
+                    <strong>Catatan:</strong> Salesman UMUM (0000) tidak dapat dihapus atau diubah kodenya.
+                  </p>
                 </div>
               )}
+              <div className="grid grid-cols-4 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-muted-foreground text-xs">Rate Komisi</Label>
+                  <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                    {Number(selectedRow?.commissionRate || 0)}%
+                  </div>
+                </div>
+                {commissionSummary ? (
+                  <>
+                    <div className="space-y-1">
+                      <Label className="text-muted-foreground text-xs">Total Penjualan</Label>
+                      <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                        Rp {Number(commissionSummary.totalSales).toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-muted-foreground text-xs">Total Komisi</Label>
+                      <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                        Rp {Number(commissionSummary.totalCommission).toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-muted-foreground text-xs">Sisa Komisi</Label>
+                      <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+                        Rp {Number(commissionSummary.remaining).toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="col-span-3 flex items-center text-sm text-muted-foreground">
+                    Komisi dihitung dari rate x total penjualan salesman
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
-      </Card>
+          )}
+        </div>
+      )}
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -340,7 +306,7 @@ export default function SalesmanPage() {
           <DialogHeader>
             <DialogTitle>Hapus Salesman</DialogTitle>
             <DialogDescription>
-              Yakin ingin menghapus salesman <strong>{selectedSalesman?.name}</strong>? Tindakan ini tidak dapat dibatalkan.
+              Yakin ingin menghapus salesman <strong>{selectedRow?.name as string}</strong>? Tindakan ini tidak dapat dibatalkan.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

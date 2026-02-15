@@ -4,26 +4,50 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
+    /* Solarized Light — base2 canvas, base3 elevated */
+    --background: 46 42% 88%;
+    --foreground: 194 25% 35%;
+    --card: 44 87% 94%;
+    --card-foreground: 194 25% 35%;
+    --popover: 44 87% 94%;
+    --popover-foreground: 194 25% 35%;
+    --primary: 205 69% 49%;
+    --primary-foreground: 44 87% 94%;
+    --secondary: 46 30% 84%;
+    --secondary-foreground: 194 25% 35%;
+    --muted: 46 20% 78%;
+    --muted-foreground: 195 12% 50%;
+    --accent: 44 50% 90%;
+    --accent-foreground: 194 25% 35%;
+    --destructive: 1 71% 52%;
+    --destructive-foreground: 44 87% 94%;
+    --border: 46 15% 72%;
+    --input: 46 15% 72%;
+    --ring: 205 69% 49%;
     --radius: 0.5rem;
+  }
+
+  .dark {
+    /* Solarized Dark */
+    --background: 192 100% 11%;
+    --foreground: 180 7% 73%;
+    --card: 192 100% 11%;
+    --card-foreground: 180 7% 73%;
+    --popover: 192 81% 14%;
+    --popover-foreground: 180 7% 73%;
+    --primary: 175 59% 40%;
+    --primary-foreground: 44 87% 94%;
+    --secondary: 192 60% 18%;
+    --secondary-foreground: 180 7% 73%;
+    --muted: 192 50% 18%;
+    --muted-foreground: 186 8% 55%;
+    --accent: 192 50% 20%;
+    --accent-foreground: 180 7% 73%;
+    --destructive: 1 71% 52%;
+    --destructive-foreground: 44 87% 94%;
+    --border: 192 40% 22%;
+    --input: 192 40% 22%;
+    --ring: 175 59% 40%;
   }
 }
 
@@ -34,5 +58,9 @@
   body {
     @apply bg-background text-foreground;
     min-width: 1024px;
+  }
+  /* Hide datalist dropdown arrow */
+  input[list]::-webkit-calendar-picker-indicator {
+    display: none !important;
   }
 }

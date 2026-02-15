@@ -9,18 +9,27 @@ interface ReportParams {
 
 function buildQs(params: ReportParams): string {
   const qs = new URLSearchParams();
-  qs.set('from', params.from);
-  qs.set('to', params.to);
+  qs.set('dateFrom', params.from);
+  qs.set('dateTo', params.to);
   if (params.groupBy) qs.set('groupBy', params.groupBy);
   return qs.toString();
 }
 
 async function fetchReport<T>(endpoint: string, params: ReportParams): Promise<T[]> {
-  const res = await apiClient.get<{ data: T[] }>(
+  const res = await apiClient.get<{ data: any[] }>(
     `/reports/${endpoint}?${buildQs(params)}`,
     { token: params.token },
   );
-  return res.data;
+  // Normalize API field names to FE expected shape
+  return (res?.data ?? []).map((row: any) => ({
+    ...row,
+    key: row.key ?? row.customerId ?? row.productId ?? row.supplierId ?? row.salesmanId ?? row.categoryId ?? '',
+    label: row.label ?? row.customerName ?? row.productName ?? row.supplierName ?? row.salesmanName ?? row.categoryName ?? row.operatorName ?? '',
+    count: row.count ?? row.totalInvoices ?? row.totalTransactions ?? 0,
+    total: row.total ?? row.totalSales ?? row.totalPurchases ?? row.totalReturns ?? 0,
+    profit: row.profit ?? row.totalProfit ?? 0,
+    cost: row.cost ?? row.totalCost ?? 0,
+  })) as T[];
 }
 
 // Sales Reports
@@ -104,9 +113,8 @@ export interface StockValuationRow {
   productCode: string;
   productName: string;
   unit: string;
-  stock: number;
-  avgCost: number;
-  totalValue: number;
+  stockActual: number;
+  stockValue: number;
 }
 
 export interface AdjustmentReportRow {
@@ -154,11 +162,12 @@ export interface VoidedInvoiceRow {
 
 // Cashier Summary
 export interface CashierSummaryData {
-  salesToday: number;
+  salesTotal: number;
   returnsTotal: number;
   expensesTotal: number;
   depositsReceived: number;
   expectedCash: number;
+  difference: number;
 }
 
 // Tax PKP
@@ -226,11 +235,11 @@ export const reportsService = {
   // Aging
   arAging: async (token: string): Promise<AgingRow[]> => {
     const res = await apiClient.get<{ data: AgingRow[] }>('/reports/ar-aging', { token });
-    return res.data;
+    return res?.data ?? [];
   },
   apAging: async (token: string): Promise<AgingRow[]> => {
     const res = await apiClient.get<{ data: AgingRow[] }>('/reports/ap-aging', { token });
-    return res.data;
+    return res?.data ?? [];
   },
 
   // Stock Card
@@ -240,7 +249,7 @@ export const reportsService = {
     qs.set('startDate', params.startDate);
     qs.set('endDate', params.endDate);
     const res = await apiClient.get<{ data: StockCardRow[] }>(`/reports/stock-card?${qs.toString()}`, { token: params.token });
-    return res.data;
+    return res?.data ?? [];
   },
 
   // Voided Invoices
@@ -260,7 +269,7 @@ export const reportsService = {
       `/reports/tax/pkp?dateFrom=${params.from}&dateTo=${params.to}`,
       { token: params.token },
     );
-    return res.data;
+    return res?.data ?? [];
   },
 
   // Customer × Product cross report
@@ -269,7 +278,7 @@ export const reportsService = {
       `/reports/sales/customer-product?dateFrom=${params.from}&dateTo=${params.to}`,
       { token: params.token },
     );
-    return res.data;
+    return res?.data ?? [];
   },
 
   // Stock Transfers
@@ -278,15 +287,15 @@ export const reportsService = {
       `/reports/inventory/transfers?view=${params.view}&dateFrom=${params.from}&dateTo=${params.to}`,
       { token: params.token },
     );
-    return res.data;
+    return res?.data ?? [];
   },
 
   // Annual Profit Loss
   annualProfitLoss: async (params: { year: number; token: string }): Promise<AnnualProfitLossRow[]> => {
-    const res = await apiClient.get<{ data: AnnualProfitLossRow[] }>(
+    const res = await apiClient.get<{ year: number; months: AnnualProfitLossRow[]; totals: any }>(
       `/reports/finance/profit-loss-annual?year=${params.year}`,
       { token: params.token },
     );
-    return res.data;
+    return res.months;
   },
 };

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { UserRole } from '@kompres/shared';
 import { renderWithProviders } from '@/test/helpers';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useWindowStore } from '@/hooks/use-window-store';
 import { Sidebar } from '../sidebar';
 
 // Mock next/navigation
@@ -23,6 +24,7 @@ function setupAuth(role: UserRole) {
 describe('Sidebar', () => {
   beforeEach(() => {
     useAuthStore.getState().logout();
+    useWindowStore.setState({ windows: [], activeWindowId: null, sidebarCollapsed: false });
     mockPathname.mockReturnValue('/pos');
   });
 
@@ -35,6 +37,7 @@ describe('Sidebar', () => {
   it('renders top-level nav items for super_admin', () => {
     setupAuth(UserRole.SUPER_ADMIN);
     renderWithProviders(<Sidebar />);
+    expect(screen.getByText('Dashboard')).toBeInTheDocument();
     expect(screen.getByText('Penjualan')).toBeInTheDocument();
     expect(screen.getByText('Pembelian')).toBeInTheDocument();
     expect(screen.getByText('Master Data')).toBeInTheDocument();
@@ -69,28 +72,40 @@ describe('Sidebar', () => {
     expect(screen.getByText('Laporan')).toBeInTheDocument();
   });
 
-  it('highlights the active route', () => {
-    setupAuth(UserRole.SUPER_ADMIN);
-    mockPathname.mockReturnValue('/pos');
-    renderWithProviders(<Sidebar />);
-    // Penjualan is now an expandable parent button, check child link instead
-    const posLink = screen.getByText('Kasir (POS)').closest('a');
-    expect(posLink).toHaveAttribute('href', '/pos');
-  });
-
-  it('nav items have correct href', () => {
+  it('opens window when clicking a child menu item', async () => {
     setupAuth(UserRole.SUPER_ADMIN);
     renderWithProviders(<Sidebar />);
-    // Penjualan is now a parent button with children; check child links
-    const kasirLink = screen.getByText('Kasir (POS)').closest('a');
-    expect(kasirLink).toHaveAttribute('href', '/pos');
+    // First expand the Penjualan group
+    await userEvent.click(screen.getByText('Penjualan'));
+    // Now click Kasir (POS)
+    const kasirButton = screen.getByText('Kasir (POS)');
+    expect(kasirButton.closest('button')).toBeInTheDocument();
+    await userEvent.click(kasirButton);
+    // Window should be opened in the store
+    const state = useWindowStore.getState();
+    expect(state.windows.find((w) => w.route === '/pos')).toBeTruthy();
   });
 
-  it('shows Stock Opname link under Gudang for warehouse role', () => {
+  it('shows Stock Opname under Gudang for warehouse role', async () => {
     setupAuth(UserRole.WAREHOUSE);
-    mockPathname.mockReturnValue('/inventory/stock-opname');
     renderWithProviders(<Sidebar />);
-    const link = screen.getByText('Stock Opname').closest('a');
-    expect(link).toHaveAttribute('href', '/inventory/stock-opname');
+    // Expand Gudang group
+    await userEvent.click(screen.getByText('Gudang'));
+    expect(screen.getByText('Stock Opname')).toBeInTheDocument();
+    // Click opens a window
+    await userEvent.click(screen.getByText('Stock Opname'));
+    const state = useWindowStore.getState();
+    expect(state.windows.find((w) => w.route === '/inventory/stock-opname')).toBeTruthy();
+  });
+
+  it('toggles sidebar collapse', async () => {
+    setupAuth(UserRole.SUPER_ADMIN);
+    const { container } = renderWithProviders(<Sidebar />);
+    const aside = container.querySelector('aside');
+    expect(aside).toHaveClass('w-56');
+    // Click collapse button
+    const collapseBtn = screen.getByTitle('Perkecil sidebar');
+    await userEvent.click(collapseBtn);
+    expect(aside).toHaveClass('w-14');
   });
 });

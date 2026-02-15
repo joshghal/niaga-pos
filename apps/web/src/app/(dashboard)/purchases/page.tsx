@@ -50,7 +50,8 @@ export default function PurchaseListPage() {
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
     escape: () => {
-      if (selectedPurchase) setSelectedPurchase(null);
+      if (selectedPurchase) { setSelectedPurchase(null); return; }
+      return false;
     },
   });
 
@@ -79,7 +80,7 @@ export default function PurchaseListPage() {
   const fetchSuppliers = useCallback(async (searchText: string) => {
     try {
       const res = await suppliersService.getSuppliers({ search: searchText, limit: 20 }, accessToken || '');
-      return res.data.map((s) => ({ value: s.id, label: `${s.code} - ${s.name}` }));
+      return (res?.data ?? []).map((s) => ({ value: s.id, label: `${s.code} - ${s.name}` }));
     } catch {
       return [];
     }

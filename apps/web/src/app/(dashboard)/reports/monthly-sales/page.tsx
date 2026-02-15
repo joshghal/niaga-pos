@@ -43,11 +43,11 @@ async function fetchMonthlySales(params: { from: string; to: string; token: stri
   try {
     // Aggregate daily summary by month client-side
     // TODO: Could be optimized with a dedicated backend endpoint
-    const res = await apiClient.get<{ data: any[] }>(`/reports/daily-summary?from=${params.from}&to=${params.to}`, { token: params.token });
+    const res = await apiClient.get<{ data: any[] }>(`/reports/sales/daily-summary?dateFrom=${params.from}&dateTo=${params.to}`, { token: params.token });
 
     const monthlyMap = new Map<string, { totalSales: number; totalReturns: number; transactionCount: number }>();
 
-    res.data.forEach((day: any) => {
+    (res?.data ?? []).forEach((day: any) => {
       const monthKey = day.date.slice(0, 7); // YYYY-MM
       const existing = monthlyMap.get(monthKey) || { totalSales: 0, totalReturns: 0, transactionCount: 0 };
       monthlyMap.set(monthKey, {

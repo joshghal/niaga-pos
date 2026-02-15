@@ -12,11 +12,12 @@ import { reportsService, type CashierSummaryData } from '@/services/reports.serv
 const fmt = (v: number) => 'Rp ' + Number(v).toLocaleString('id-ID');
 
 const defaultSummary: CashierSummaryData = {
-  salesToday: 0,
+  salesTotal: 0,
   returnsTotal: 0,
   expensesTotal: 0,
   depositsReceived: 0,
   expectedCash: 0,
+  difference: 0,
 };
 
 export default function CashierSummaryPage() {
@@ -42,11 +43,12 @@ export default function CashierSummaryPage() {
   const summary = data || defaultSummary;
 
   const cards = [
-    { label: 'Penjualan Hari Ini', value: summary.salesToday },
+    { label: 'Penjualan Hari Ini', value: summary.salesTotal },
     { label: 'Total Retur', value: summary.returnsTotal },
     { label: 'Total Biaya', value: summary.expensesTotal },
     { label: 'Setoran Diterima', value: summary.depositsReceived },
     { label: 'Kas Diharapkan', value: summary.expectedCash },
+    { label: 'Selisih', value: summary.difference },
   ];
 
   return (

@@ -13,7 +13,8 @@
     "test:cov": "jest --coverage",
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand --forceExit",
     "seed": "ts-node prisma/seed.ts",
-    "import:mdb": "ts-node prisma/import-mdb.ts"
+    "import:mdb": "ts-node prisma/import-mdb.ts",
+    "prisma:generate": "npx prisma generate && cp src/generated/prisma/index.js ../../node_modules/@prisma/client/index.js && cp src/generated/prisma/index.d.ts ../../node_modules/@prisma/client/index.d.ts && cp src/generated/prisma/schema.prisma ../../node_modules/@prisma/client/schema.prisma && cp src/generated/prisma/edge.js ../../node_modules/@prisma/client/edge.js && cp src/generated/prisma/default.js ../../node_modules/@prisma/client/default.js && cp src/generated/prisma/libquery_engine-darwin-arm64.dylib.node ../../node_modules/@prisma/client/libquery_engine-darwin-arm64.dylib.node && cp src/generated/prisma/index.js ../../node_modules/.prisma/client/index.js && cp src/generated/prisma/index.d.ts ../../node_modules/.prisma/client/index.d.ts && cp src/generated/prisma/schema.prisma ../../node_modules/.prisma/client/schema.prisma"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

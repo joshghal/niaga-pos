@@ -29,13 +29,13 @@ export const returnsService = {
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.search) qs.set('search', params.search);
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     const res = await apiClient.get<{ data: SaleReturn[]; meta: PaginatedResult<SaleReturn>['meta'] }>(
       `/returns/sales?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createSaleReturn(
@@ -48,7 +48,7 @@ export const returnsService = {
     token?: string,
   ): Promise<SaleReturn[]> {
     const res = await apiClient.post<{ message: string; data: SaleReturn[] }>('/returns/sales', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async getPurchaseReturns(params?: PaginationQuery & { from?: string; to?: string }, token?: string): Promise<PaginatedResult<PurchaseReturn>> {
@@ -56,13 +56,13 @@ export const returnsService = {
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
     if (params?.search) qs.set('search', params.search);
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     const res = await apiClient.get<{ data: PurchaseReturn[]; meta: PaginatedResult<PurchaseReturn>['meta'] }>(
       `/returns/purchases?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createPurchaseReturn(
@@ -70,6 +70,6 @@ export const returnsService = {
     token?: string,
   ): Promise<PurchaseReturn[]> {
     const res = await apiClient.post<{ message: string; data: PurchaseReturn[] }>('/returns/purchases', data, { token });
-    return res.data;
+    return res?.data;
   },
 };

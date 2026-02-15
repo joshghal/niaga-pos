@@ -35,12 +35,12 @@ export const promotionsService = {
 
   async createPromotion(data: Partial<Promotion>, token?: string) {
     const res = await apiClient.post<{ message: string; data: Promotion }>('/promotions', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async updatePromotion(id: string, data: Partial<Promotion>, token?: string) {
     const res = await apiClient.put<{ message: string; data: Promotion }>(`/promotions/${id}`, data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deletePromotion(id: string, token?: string) {
@@ -53,6 +53,6 @@ export const promotionsService = {
       { ids, updates },
       { token },
     );
-    return res.data;
+    return res?.data;
   },
 };

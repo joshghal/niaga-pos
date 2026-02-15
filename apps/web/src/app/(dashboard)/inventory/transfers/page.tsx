@@ -64,7 +64,7 @@ export default function TransfersPage() {
 
   useHotkeys({
     f2: () => handleAdd(),
-    escape: () => setDialogOpen(false),
+    escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 
   const columns: ColumnDef<Transfer>[] = [

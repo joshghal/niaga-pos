@@ -43,9 +43,13 @@ export default function PurchaseReturnsPage() {
       setInvoiceSearch('');
     },
     escape: () => {
-      setSelectedPurchase(null);
-      setReturnItems([]);
-      setInvoiceSearch('');
+      if (selectedPurchase || returnItems.length || invoiceSearch) {
+        setSelectedPurchase(null);
+        setReturnItems([]);
+        setInvoiceSearch('');
+        return;
+      }
+      return false;
     },
   });
 

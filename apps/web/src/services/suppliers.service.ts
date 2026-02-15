@@ -23,17 +23,17 @@ export const suppliersService = {
 
   async getSupplier(id: string, token?: string): Promise<Supplier> {
     const res = await apiClient.get<{ message: string; data: Supplier }>(`/suppliers/${id}`, { token });
-    return res.data;
+    return res?.data;
   },
 
   async createSupplier(data: Partial<Supplier>, token?: string): Promise<Supplier> {
     const res = await apiClient.post<{ message: string; data: Supplier }>('/suppliers', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async updateSupplier(id: string, data: Partial<Supplier>, token?: string): Promise<Supplier> {
     const res = await apiClient.put<{ message: string; data: Supplier }>(`/suppliers/${id}`, data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deleteSupplier(id: string, token?: string): Promise<void> {

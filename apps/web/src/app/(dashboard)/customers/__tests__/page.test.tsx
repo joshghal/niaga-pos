@@ -11,6 +11,18 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/customers',
 }));
 
+jest.mock('@/lib/hotkey-config', () => ({
+  getHotkeyMap: () => ({
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  }),
+  DEFAULT_HOTKEY_MAP: {
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  },
+  saveHotkeyMap: jest.fn(),
+}));
+
 const mockState = {
   accessToken: 'test-token',
   user: { id: '1', role: 'admin', fullName: 'Admin' },
@@ -27,8 +39,6 @@ jest.mock('@/hooks/use-auth', () => ({
   ),
 }));
 
-jest.mock('@/hooks/use-hotkeys', () => ({ useHotkeys: jest.fn() }));
-
 jest.mock('@/services/customers.service', () => ({
   customersService: {
     getCustomers: jest.fn().mockResolvedValue({
@@ -39,15 +49,14 @@ jest.mock('@/services/customers.service', () => ({
           creditLimit: '5000000', points: '250', depositBalance: '75000',
         },
       ],
-      meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+      meta: { total: 1, page: 1, limit: 50, totalPages: 1 },
     }),
-    getCustomer: jest.fn(),
     createCustomer: jest.fn(),
     updateCustomer: jest.fn(),
     deleteCustomer: jest.fn(),
     getTransactions: jest.fn().mockResolvedValue({
       data: [],
-      meta: { total: 0, page: 1, limit: 10, totalPages: 0 },
+      meta: { total: 0, page: 1, limit: 20, totalPages: 0 },
     }),
   },
 }));
@@ -69,20 +78,23 @@ describe('CustomersPage', () => {
     expect(screen.getByText('Data Pelanggan')).toBeInTheDocument();
   });
 
-  it('shows points column header', async () => {
+  it('shows column headers', async () => {
     render(<CustomersPage />);
     expect(screen.getByText('Poin')).toBeInTheDocument();
+    expect(screen.getByText('Deposit')).toBeInTheDocument();
+    expect(screen.getByText('Piutang')).toBeInTheDocument();
   });
 
-  it('shows deposit balance column header', async () => {
-    render(<CustomersPage />);
-    expect(screen.getByText('Saldo Deposit')).toBeInTheDocument();
-  });
-
-  it('renders customer data with points and deposit', async () => {
+  it('loads customer data', async () => {
     render(<CustomersPage />);
     await waitFor(() => {
       expect(screen.getByText('Toko Makmur')).toBeInTheDocument();
+      expect(screen.getByText('C001')).toBeInTheDocument();
     });
+  });
+
+  it('shows Tambah button in toolbar', () => {
+    render(<CustomersPage />);
+    expect(screen.getByText('Tambah')).toBeInTheDocument();
   });
 });

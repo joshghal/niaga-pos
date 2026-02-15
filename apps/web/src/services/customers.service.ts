@@ -49,12 +49,12 @@ export const customersService = {
 
   async createCustomer(data: Partial<Customer>, token?: string): Promise<Customer> {
     const res = await apiClient.post<{ message: string; data: Customer }>('/customers', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async updateCustomer(id: string, data: Partial<Customer>, token?: string): Promise<Customer> {
     const res = await apiClient.put<{ message: string; data: Customer }>(`/customers/${id}`, data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deleteCustomer(id: string, token?: string): Promise<void> {
@@ -69,6 +69,6 @@ export const customersService = {
       `/customers/${id}/transactions?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 };

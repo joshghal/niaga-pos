@@ -41,7 +41,7 @@ export default function PayablesPage() {
 
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
-    escape: () => selectedInvoice ? closePaymentDialog() : undefined,
+    escape: () => selectedInvoice ? closePaymentDialog() : false,
   });
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export default function PayablesPage() {
   const fetchSuppliers = useCallback(async (search: string) => {
     try {
       const res = await suppliersService.getSuppliers({ search, limit: 20 }, accessToken || '');
-      return res.data.map((s) => ({
+      return (res?.data ?? []).map((s) => ({
         value: s.id,
         label: `${s.code} - ${s.name}`,
       }));

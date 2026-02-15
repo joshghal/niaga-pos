@@ -55,7 +55,7 @@ export default function CashPage() {
   useHotkeys({
     f2: () => setDialogOpen(true),
     f7: () => toast.info('Cetak belum tersedia'),
-    escape: () => setDialogOpen(false),
+    escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 
   const columns: ColumnDef<CashTransaction>[] = [

@@ -1,788 +1,1020 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { ColumnDef } from '@tanstack/react-table';
-import { Trash2, Plus, Lock } from 'lucide-react';
+import { PlusCircle, Check, ChevronsUpDown, Plus, Trash2, X, FolderTree, FileSpreadsheet, Search, Package } from 'lucide-react';
 import { useAuthStore } from '@/hooks/use-auth';
-import { productsService, Product, ProductAlias, ProductPrice } from '@/services/products.service';
+import { useWindowStore } from '@/hooks/use-window-store';
+import { productsService, Product } from '@/services/products.service';
 import { categoriesService, Category } from '@/services/categories.service';
 import { suppliersService, Supplier } from '@/services/suppliers.service';
-import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
-import { DataTable } from '@/components/shared/data-table';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { cn } from '@/lib/utils';
+import { SpreadsheetGrid, type ColDef, type RowData } from '@/components/shared/spreadsheet-grid';
+import { CRUDToolbar, type FormMode } from '@/components/shared/crud-toolbar';
+import { getHotkeyMap } from '@/lib/hotkey-config';
+import { useWindowActive } from '@/components/window-manager/window-context';
 
-const productSchema = z.object({
-  code: z.string().min(1, 'Kode barang wajib diisi'),
-  barcode: z.string().min(1, 'Barcode wajib diisi'),
-  name: z.string().min(1, 'Nama barang wajib diisi'),
-  unit: z.string().min(1, 'Satuan wajib diisi'),
-  costPrice: z.string().min(1, 'Harga beli wajib diisi'),
-  sellPrice1: z.string().min(1, 'Harga jual 1 wajib diisi'),
-  sellPrice2: z.string().optional(),
-  sellPrice3: z.string().optional(),
-  sellPrice4: z.string().optional(),
-  minStock: z.string().optional(),
-  maxStock: z.string().optional(),
-  defaultDiscount: z.string().optional(),
-  taxRate: z.number().optional(),
-  categoryId: z.number().optional(),
-  defaultSupplierId: z.string().optional(),
-  isService: z.boolean().optional(),
-  isActive: z.boolean().optional(),
-  isPriceLocked: z.boolean().optional(),
-  commissionPct: z.string().optional(),
-  imageUrl: z.string().optional(),
-  packaging1Name: z.string().optional(),
-  packaging1Qty: z.string().optional(),
-  packaging2Name: z.string().optional(),
-  packaging2Qty: z.string().optional(),
-});
+const BASE_COLUMNS: ColDef[] = [
+  { key: 'code', label: 'Kode Barang', width: 130, frozen: true, readOnly: true, sortable: true },
+  { key: 'name', label: 'Nama Barang', width: 220, frozen: true, required: true, sortable: true },
+  { key: 'categoryName', label: 'Kelompok', width: 130, frozen: true, required: true },
+  { key: 'unit', label: 'Satuan', width: 80, frozen: true, required: true },
+  { key: 'margin', label: 'Margin%', width: 80, type: 'number' },
+  { key: 'defaultDiscount', label: 'Disc%', width: 80, type: 'number' },
+  { key: 'packQuantity', label: 'Isi Kemasan', width: 100, type: 'number' },
+  { key: 'parentProductCode', label: 'Kode Kemasan', width: 120 },
+  { key: 'stockActual', label: 'Stok Aktual', width: 100, type: 'number', readOnly: true },
+  { key: 'costPrice', label: 'Harga Modal', width: 110, type: 'number', readOnly: true },
+  { key: 'purchasePrice', label: 'Harga Beli', width: 110, type: 'number' },
+  { key: 'sellPrice1', label: 'Harga Jual Umum', width: 130, type: 'number' },
+  { key: 'sellPrice2', label: 'Harga Jual 1', width: 110, type: 'number' },
+  { key: 'sellPrice3', label: 'Harga Jual 2', width: 110, type: 'number' },
+  { key: 'sellPrice4', label: 'Harga Jual 3', width: 110, type: 'number' },
+  { key: 'minQty1', label: 'Jumlah 1', width: 90, type: 'number' },
+  { key: 'minQty2', label: 'Jumlah 2', width: 90, type: 'number' },
+  { key: 'minQty3', label: 'Jumlah 3', width: 90, type: 'number' },
+  { key: 'isService', label: 'Jasa', width: 60, type: 'checkbox' },
+  { key: 'minStock', label: 'Stok Min', width: 90, type: 'number' },
+  { key: 'maxStock', label: 'Stok Maks', width: 90, type: 'number' },
+  { key: 'minSellQty', label: 'Jual Min', width: 90, type: 'number' },
+  { key: 'supplierCode', label: 'Kode Suplier', width: 120 },
+  { key: 'commission', label: 'Nilai Komisi', width: 100, type: 'number' },
+];
 
-type ProductFormData = z.infer<typeof productSchema>;
+function productToRow(p: Product): RowData {
+  const prices = p.prices || [];
+  const p1 = prices.find((pr) => pr.priceLevel === 1);
+  const p2 = prices.find((pr) => pr.priceLevel === 2);
+  const p3 = prices.find((pr) => pr.priceLevel === 3);
+  const p4 = prices.find((pr) => pr.priceLevel === 4);
+  return {
+    _id: p.id,
+    code: p.code,
+    name: p.name,
+    unit: p.unit,
+    categoryName: p.category?.name || '',
+    categoryId: p.categoryId ?? '',
+    margin: p.margin || '0',
+    defaultDiscount: p.defaultDiscount || '0',
+    packQuantity: p.packQuantity ?? 1,
+    parentProductCode: p.parentProductCode || '',
+    stockActual: p.stockActual,
+    costPrice: p.costPrice,
+    purchasePrice: p.purchasePrice || '0',
+    sellPrice1: p1?.sellPrice || p.sellPrice1 || '',
+    sellPrice2: p2?.sellPrice || p.sellPrice2 || '',
+    sellPrice3: p3?.sellPrice || p.sellPrice3 || '',
+    sellPrice4: p4?.sellPrice || p.sellPrice4 || '',
+    minQty1: p2?.minQuantity ?? '',
+    minQty2: p3?.minQuantity ?? '',
+    minQty3: p4?.minQuantity ?? '',
+    isService: p.isService ?? false,
+    minStock: p.minStock || '0',
+    maxStock: p.maxStock || '0',
+    minSellQty: p.minSellQty || '0',
+    supplierCode: p.defaultSupplier?.code || '',
+    supplierId: p.defaultSupplierId || '',
+    commission: p.commission || '0',
+  };
+}
 
+function emptyRow(): RowData {
+  return {
+    _id: '__new__',
+    code: '', name: '', unit: '', categoryName: '', categoryId: '',
+    margin: '0', defaultDiscount: '0', packQuantity: '1', parentProductCode: '',
+    stockActual: 0, costPrice: '0', purchasePrice: '0',
+    sellPrice1: '0', sellPrice2: '', sellPrice3: '', sellPrice4: '',
+    minQty1: '', minQty2: '', minQty3: '',
+    isService: false, minStock: '0', maxStock: '0', minSellQty: '0',
+    supplierCode: '', supplierId: '', commission: '0',
+  };
+}
+
+// ── Main Component ──────────────────────────────────────────────────────────
 export default function ProductsPage() {
   const { accessToken } = useAuthStore();
-  const [mode, setMode] = useState<FormMode>('view');
   const [loading, setLoading] = useState(false);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [rows, setRows] = useState<RowData[]>([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const PAGE_SIZE = 50;
   const [searchValue, setSearchValue] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [aliases, setAliases] = useState<ProductAlias[]>([]);
-  const [newAlias, setNewAlias] = useState('');
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [unitSuggestions, setUnitSuggestions] = useState<string[]>([]);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editBuffer, setEditBuffer] = useState<RowData | null>(null);
+
+  // Sorting (default: last added first)
+  const [sortBy, setSortBy] = useState<string | undefined>(undefined);
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc' | undefined>(undefined);
+
+  // Category filter
   const [filterCategoryId, setFilterCategoryId] = useState<number | undefined>(undefined);
-  const [fifoBatches, setFifoBatches] = useState<any[]>([]);
-  const [prices, setPrices] = useState<ProductPrice[]>([]);
+  const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<ProductFormData>({
-    resolver: zodResolver(productSchema),
-    defaultValues: {
-      isActive: true,
-      isService: false,
-      taxRate: 0,
-    },
-  });
+  // Delete dialog
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [catComboOpen, setCatComboOpen] = useState(false);
 
-  const categoryId = watch('categoryId');
-  const defaultSupplierId = watch('defaultSupplierId');
-  const isActive = watch('isActive');
-  const isService = watch('isService');
-  const isPriceLocked = watch('isPriceLocked');
+  // Product lookup (F1 on Kode Kemasan)
+  const [productLookupOpen, setProductLookupOpen] = useState(false);
+  const [lookupResults, setLookupResults] = useState<Product[]>([]);
+  const [lookupSearch, setLookupSearch] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
 
-  useEffect(() => {
-    loadProducts();
-    loadCategories();
-    loadSuppliers();
-  }, [pagination.page, searchValue, filterCategoryId]);
+  // VB6 toolbar options
+  const [autoCode, setAutoCode] = useState(true);
+  const [showInactive, setShowInactive] = useState(false);
+  const [capitalize, setCapitalize] = useState(false);
+  const [searchField, setSearchField] = useState<string>('all');
 
-  const loadProducts = async () => {
+  // Dynamic columns: code is editable when autoCode is off
+  const COLUMNS = BASE_COLUMNS.map((c) =>
+    c.key === 'code' && !autoCode ? { ...c, readOnly: false, required: true } : c,
+  );
+
+  // Alias side panel
+  const [aliasPanelOpen, setAliasPanelOpen] = useState(false);
+  const [aliases, setAliases] = useState<{ id: number; aliasCode: string }[]>([]);
+  const [newAlias, setNewAlias] = useState('');
+  const [aliasLoading, setAliasLoading] = useState(false);
+
+  // ── Data loading ────────────────────────────────────────────────────────
+  // Reset and reload when search/filter changes
+  useEffect(() => { resetAndLoad(); }, [searchValue, filterCategoryId, sortBy, sortOrder]);
+  useEffect(() => { loadCategories(); loadSuppliers(); loadUnits(); }, []);
+
+  const resetAndLoad = () => {
+    setRows([]);
+    setPage(1);
+    setHasMore(true);
+    loadProducts(1, true);
+  };
+
+  const loadProducts = async (pageNum = page, reset = false) => {
+    if (reset) setLoading(true); else setLoadingMore(true);
     try {
-      setLoading(true);
       const result = await productsService.getProducts(
-        { page: pagination.page, limit: pagination.limit, search: searchValue, categoryId: filterCategoryId },
+        { page: pageNum, limit: PAGE_SIZE, search: searchValue, categoryId: filterCategoryId, sortBy, sortOrder },
         accessToken || undefined,
       );
-      setProducts(result.data);
-      setPagination((prev) => ({ ...prev, total: result.meta.total, totalPages: result.meta.totalPages }));
+      const newRows = result.data.map(productToRow);
+      setRows((prev) => reset ? newRows : [...prev, ...newRows]);
+      setTotal(result.meta.total);
+      setHasMore(pageNum < result.meta.totalPages);
+      setPage(pageNum);
     } catch (error: any) {
       toast.error('Gagal memuat data produk: ' + error.message);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
+  const handleSort = (key: string) => {
+    if (sortBy === key) {
+      // Toggle: asc → desc → clear (back to default)
+      if (sortOrder === 'asc') {
+        setSortOrder('desc');
+      } else {
+        setSortBy(undefined);
+        setSortOrder(undefined);
+      }
+    } else {
+      setSortBy(key);
+      setSortOrder('asc');
+    }
+  };
+
+  const loadMore = useCallback(() => {
+    if (loadingMore || !hasMore) return;
+    loadProducts(page + 1);
+  }, [loadingMore, hasMore, page, searchValue, filterCategoryId, sortBy, sortOrder]);
+
   const loadCategories = async () => {
     try {
-      const result = await categoriesService.getCategories({ page: 1, limit: 100 }, accessToken || undefined);
+      const result = await categoriesService.getCategories({ page: 1, limit: 200 }, accessToken || undefined);
       setCategories(result.data);
-    } catch (error) {
-      // Silent fail for dropdown data
-    }
+    } catch (_) {}
   };
 
   const loadSuppliers = async () => {
     try {
-      const result = await suppliersService.getSuppliers({ page: 1, limit: 100 }, accessToken || undefined);
+      const result = await suppliersService.getSuppliers({ page: 1, limit: 200 }, accessToken || undefined);
       setSuppliers(result.data);
-    } catch (error) {
-      // Silent fail for dropdown data
+    } catch (_) {}
+  };
+
+  const loadUnits = async () => {
+    try {
+      const units = await productsService.getUnits(accessToken || undefined);
+      setUnitSuggestions(units);
+    } catch (_) {}
+  };
+
+  // ── Product lookup for Kode Kemasan (F1) ────────────────────────────────
+  const searchLookupProducts = async (search: string) => {
+    setLookupSearch(search);
+    if (!search.trim()) { setLookupResults([]); setLookupLoading(false); return; }
+    setLookupLoading(true);
+    try {
+      const result = await productsService.getProducts(
+        { page: 1, limit: 20, search },
+        accessToken || undefined,
+      );
+      const currentCode = String(editBuffer?.code || '');
+      setLookupResults(result.data.filter((p) => p.code !== currentCode));
+    } catch { setLookupResults([]); }
+    finally { setLookupLoading(false); }
+  };
+
+  const openProductLookup = () => {
+    // Pre-fill with previous row's code (VB6 packaging workflow: smallest unit first, then bigger units linking back)
+    const editIdx = rows.findIndex((r) => r._id === editingRowId);
+    const prevCode = editIdx > 0 ? String(rows[editIdx - 1].code || '') : '';
+    setProductLookupOpen(true);
+    if (prevCode) {
+      searchLookupProducts(prevCode);
     }
   };
 
-  const loadAliases = async (productId: string) => {
+  const handleSelectLookupProduct = (product: Product) => {
+    setEditBuffer((prev) => prev ? { ...prev, parentProductCode: product.code } : prev);
+    setProductLookupOpen(false);
+    setLookupSearch('');
+    setLookupResults([]);
+  };
+
+  // ── Alias side panel ───────────────────────────────────────────────────
+  const loadAliases = useCallback(async (productId: string) => {
+    if (!productId || productId === '__new__') { setAliases([]); return; }
     try {
       const product = await productsService.getProduct(productId, accessToken || undefined);
-      // Backend includes aliases in product response
       setAliases((product as any).aliases || []);
-      setPrices((product as any).prices || []);
-    } catch (error) {
-      setAliases([]);
-      setPrices([]);
-    }
-  };
+    } catch { setAliases([]); }
+  }, [accessToken]);
 
-  const loadFifoBatches = async (productId: string) => {
-    try {
-      const batches = await productsService.getFifoBatches(productId, accessToken || undefined);
-      setFifoBatches(batches);
-    } catch (error) {
-      setFifoBatches([]);
-    }
-  };
-
-  const handleAdd = () => {
-    setMode('add');
-    setSelectedProduct(null);
-    setAliases([]);
-    setFifoBatches([]);
-    setPrices([]);
-    reset({
-      code: '',
-      barcode: '',
-      name: '',
-      unit: '',
-      costPrice: '',
-      sellPrice1: '',
-      sellPrice2: '',
-      sellPrice3: '',
-      sellPrice4: '',
-      minStock: '',
-      maxStock: '',
-      defaultDiscount: '',
-      taxRate: 0,
-      isActive: true,
-      isService: false,
-      isPriceLocked: false,
-    });
-  };
-
-  const handleEdit = () => {
-    if (!selectedProduct) return;
-    setMode('edit');
-    reset({
-      code: selectedProduct.code,
-      barcode: selectedProduct.barcode,
-      name: selectedProduct.name,
-      unit: selectedProduct.unit,
-      costPrice: selectedProduct.costPrice,
-      sellPrice1: selectedProduct.sellPrice1,
-      sellPrice2: selectedProduct.sellPrice2 || '',
-      sellPrice3: selectedProduct.sellPrice3 || '',
-      sellPrice4: selectedProduct.sellPrice4 || '',
-      minStock: selectedProduct.minStock || '',
-      maxStock: selectedProduct.maxStock || '',
-      defaultDiscount: selectedProduct.defaultDiscount || '',
-      taxRate: selectedProduct.taxRate || 0,
-      categoryId: selectedProduct.categoryId,
-      defaultSupplierId: selectedProduct.defaultSupplierId,
-      isActive: selectedProduct.isActive ?? true,
-      isService: selectedProduct.isService ?? false,
-      isPriceLocked: selectedProduct.isPriceLocked ?? false,
-    });
-    loadAliases(selectedProduct.id);
-    loadFifoBatches(selectedProduct.id);
-  };
-
-  const handleSave = async (data: ProductFormData) => {
-    try {
-      setLoading(true);
-      if (mode === 'add') {
-        await productsService.createProduct(data, accessToken || undefined);
-        toast.success('Produk berhasil ditambahkan');
-      } else if (mode === 'edit' && selectedProduct) {
-        await productsService.updateProduct(selectedProduct.id, data, accessToken || undefined);
-        toast.success('Produk berhasil diubah');
-      }
-      setMode('view');
-      loadProducts();
-    } catch (error: any) {
-      toast.error('Gagal menyimpan produk: ' + error.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!selectedProduct) return;
-    try {
-      setLoading(true);
-      await productsService.deleteProduct(selectedProduct.id, accessToken || undefined);
-      toast.success('Produk berhasil dihapus');
-      setSelectedProduct(null);
-      setDeleteDialogOpen(false);
-      loadProducts();
-    } catch (error: any) {
-      toast.error('Gagal menghapus produk: ' + error.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCancel = () => {
-    setMode('view');
-    setSelectedProduct(null);
-    reset();
-  };
-
-  const handleRowClick = (product: Product) => {
-    if (mode === 'view') {
-      setSelectedProduct(product);
-      reset({
-        code: product.code,
-        barcode: product.barcode,
-        name: product.name,
-        unit: product.unit,
-        costPrice: product.costPrice,
-        sellPrice1: product.sellPrice1,
-        sellPrice2: product.sellPrice2 || '',
-        sellPrice3: product.sellPrice3 || '',
-        sellPrice4: product.sellPrice4 || '',
-        minStock: product.minStock || '',
-        maxStock: product.maxStock || '',
-        defaultDiscount: product.defaultDiscount || '',
-        taxRate: product.taxRate || 0,
-        categoryId: product.categoryId,
-        defaultSupplierId: product.defaultSupplierId,
-        isActive: product.isActive ?? true,
-        isService: product.isService ?? false,
-        isPriceLocked: product.isPriceLocked ?? false,
-      });
-      loadAliases(product.id);
-      loadFifoBatches(product.id);
-    }
-  };
-
-  const handleAddAlias = async () => {
-    if (!selectedProduct || !newAlias.trim()) return;
-    try {
-      const alias = await productsService.addAlias(selectedProduct.id, newAlias.trim(), accessToken || undefined);
-      setAliases([...aliases, alias]);
+  // Auto-load aliases when selected row changes while panel is open
+  useEffect(() => {
+    if (aliasPanelOpen && selectedRowId) {
       setNewAlias('');
+      loadAliases(selectedRowId);
+    }
+  }, [aliasPanelOpen, selectedRowId, loadAliases]);
+
+  const toggleAliasPanel = () => {
+    const next = !aliasPanelOpen;
+    setAliasPanelOpen(next);
+    if (next && selectedRowId) loadAliases(selectedRowId);
+  };
+
+  const addAlias = async () => {
+    if (!selectedRowId || !newAlias.trim()) return;
+    try {
+      setAliasLoading(true);
+      await productsService.addAlias(selectedRowId, newAlias.trim(), accessToken || undefined);
+      setNewAlias('');
+      await loadAliases(selectedRowId);
       toast.success('Alias berhasil ditambahkan');
     } catch (error: any) {
-      toast.error('Gagal menambahkan alias: ' + error.message);
-    }
+      toast.error(error.message || 'Gagal menambah alias');
+    } finally { setAliasLoading(false); }
   };
 
-  const handleDeleteAlias = async (aliasId: string) => {
-    if (!selectedProduct) return;
+  const removeAlias = async (aliasId: number) => {
+    if (!selectedRowId) return;
     try {
-      await productsService.deleteAlias(selectedProduct.id, aliasId, accessToken || undefined);
-      setAliases(aliases.filter((a) => a.id !== aliasId));
+      setAliasLoading(true);
+      await productsService.deleteAlias(selectedRowId, aliasId, accessToken || undefined);
+      setAliases((prev) => prev.filter((a) => a.id !== aliasId));
       toast.success('Alias berhasil dihapus');
     } catch (error: any) {
-      toast.error('Gagal menghapus alias: ' + error.message);
+      toast.error(error.message || 'Gagal menghapus alias');
+    } finally { setAliasLoading(false); }
+  };
+
+  // ── Editing ─────────────────────────────────────────────────────────────
+  const startEdit = (rowId: string) => {
+    const row = rows.find((r) => r._id === rowId);
+    if (!row) return;
+    setEditingRowId(rowId);
+    setEditBuffer({ ...row });
+  };
+
+  const startAdd = () => {
+    const newRow = emptyRow();
+    setRows([...rows, newRow]);
+    setEditingRowId('__new__');
+    setEditBuffer({ ...newRow });
+    setSelectedRowId('__new__');
+  };
+
+  const cancelEdit = () => {
+    if (editingRowId === '__new__') {
+      setRows(rows.filter((r) => r._id !== '__new__'));
+    }
+    setEditingRowId(null);
+    setEditBuffer(null);
+  };
+
+  const updateBuffer = (key: string, value: string | number | boolean) => {
+    // Apply capitalize for text fields
+    const finalValue = capitalize && typeof value === 'string' && (key === 'name' || key === 'unit')
+      ? value.toUpperCase()
+      : value;
+    setEditBuffer((prev) => prev ? { ...prev, [key]: finalValue } : prev);
+  };
+
+  const saveRow = async () => {
+    if (!editBuffer) return;
+
+    // Validate mandatory fields
+    const missing: string[] = [];
+    if (!String(editBuffer.name).trim()) missing.push('Nama Barang');
+    if (!String(editBuffer.unit).trim()) missing.push('Satuan');
+    if (!editBuffer.categoryId) missing.push('Kelompok');
+    if (missing.length > 0) {
+      toast.error(`Kolom wajib belum diisi: ${missing.join(', ')}`);
+      return;
+    }
+
+    // Validate satuan bertingkat — mutual fill + self-reference
+    const parentCode = String(editBuffer.parentProductCode || '').trim();
+    const packQty = Number(editBuffer.packQuantity) || 1;
+    if (parentCode && packQty <= 1) {
+      toast.error('Isi Kemasan harus > 1 jika Kode Kemasan diisi');
+      return;
+    }
+    if (packQty > 1 && !parentCode) {
+      toast.error('Kode Kemasan wajib diisi jika Isi Kemasan > 1');
+      return;
+    }
+    if (parentCode && parentCode === String(editBuffer.code || '').trim()) {
+      toast.error('Kode Kemasan tidak boleh sama dengan Kode Barang sendiri');
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      // Resolve supplier ID from code
+      let supplierId = editBuffer.supplierId as string;
+      if (editBuffer.supplierCode && !supplierId) {
+        const sup = suppliers.find((s) => s.code === editBuffer.supplierCode);
+        if (sup) supplierId = sup.id;
+      }
+
+      // Resolve category ID from name
+      let catId = editBuffer.categoryId as number | string;
+      if (editBuffer.categoryName && !catId) {
+        const cat = categories.find((c) => c.name === editBuffer.categoryName);
+        if (cat) catId = cat.id;
+      }
+
+      // Build prices array from sellPrice1-4 fields
+      const prices: { priceLevel: number; sellPrice: number; minQuantity: number }[] = [];
+      if (Number(editBuffer.sellPrice1)) prices.push({ priceLevel: 1, sellPrice: Number(editBuffer.sellPrice1), minQuantity: 0 });
+      if (Number(editBuffer.sellPrice2)) prices.push({ priceLevel: 2, sellPrice: Number(editBuffer.sellPrice2), minQuantity: Number(editBuffer.minQty1) || 0 });
+      if (Number(editBuffer.sellPrice3)) prices.push({ priceLevel: 3, sellPrice: Number(editBuffer.sellPrice3), minQuantity: Number(editBuffer.minQty2) || 0 });
+      if (Number(editBuffer.sellPrice4)) prices.push({ priceLevel: 4, sellPrice: Number(editBuffer.sellPrice4), minQuantity: Number(editBuffer.minQty3) || 0 });
+
+      const payload: any = {
+        name: String(editBuffer.name).trim(),
+        unit: String(editBuffer.unit).trim(),
+        purchasePrice: Number(editBuffer.purchasePrice) || 0,
+        margin: Number(editBuffer.margin) || 0,
+        defaultDiscount: Number(editBuffer.defaultDiscount) || 0,
+        packQuantity: Number(editBuffer.packQuantity) || 1,
+        parentProductCode: String(editBuffer.parentProductCode || '').trim() || undefined,
+        isService: !!editBuffer.isService,
+        minStock: Number(editBuffer.minStock) || 0,
+        maxStock: Number(editBuffer.maxStock) || 0,
+        minSellQty: Number(editBuffer.minSellQty) || 0,
+        commission: Number(editBuffer.commission) || 0,
+        categoryId: catId ? Number(catId) : undefined,
+        defaultSupplierId: supplierId || undefined,
+        prices,
+      };
+
+      if (editingRowId === '__new__') {
+        await productsService.createProduct(payload, accessToken || undefined);
+        toast.success('Produk berhasil ditambahkan');
+      } else {
+        await productsService.updateProduct(editingRowId!, payload, accessToken || undefined);
+        toast.success('Produk berhasil diubah');
+
+        // Sync name to all linked products in packaging chain
+        const editIdx = rows.findIndex((r) => r._id === editingRowId);
+        const oldName = editIdx >= 0 ? String(rows[editIdx].name || '') : '';
+        const newName = payload.name;
+        if (oldName && newName !== oldName && editIdx >= 0) {
+          const chainIds = getPackagingChain(editIdx).filter((id) => id !== editingRowId && id !== '__new__');
+          for (const id of chainIds) {
+            try {
+              await productsService.updateProduct(id, { name: newName } as any, accessToken || undefined);
+            } catch { /* silent — best effort sync */ }
+          }
+          if (chainIds.length > 0) toast.info(`Nama diperbarui ke ${chainIds.length} produk terkait`);
+        }
+      }
+
+      setEditingRowId(null);
+      setEditBuffer(null);
+      resetAndLoad();
+      loadUnits(); // refresh unit suggestions after save
+    } catch (error: any) {
+      toast.error('Gagal menyimpan: ' + error.message);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const columns: ColumnDef<Product>[] = [
-    {
-      accessorKey: 'code',
-      header: 'Kode',
-      cell: ({ row }) => <span className="font-mono text-xs">{row.original.code}</span>,
+  const deleteRow = async () => {
+    if (!selectedRowId || selectedRowId === '__new__') return;
+    try {
+      setLoading(true);
+      await productsService.deleteProduct(selectedRowId, accessToken || undefined);
+      toast.success('Produk berhasil dihapus');
+      setSelectedRowId(null);
+      setDeleteDialogOpen(false);
+      resetAndLoad();
+    } catch (error: any) {
+      toast.error('Gagal menghapus: ' + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ── Packaging group map — pre-computed via root-finding ─────────────────
+  // Follow parentProductCode chains to find the root, group by root,
+  // then check if group members are contiguous rows. Works for ANY sort order.
+  const packagingGroups = useMemo(() => {
+    const codeToIdx = new Map<string, number>();
+    rows.forEach((r, i) => codeToIdx.set(String(r.code || ''), i));
+
+    // Follow parent chain to root
+    const findRoot = (idx: number): string => {
+      let code = String(rows[idx].code || '');
+      const visited = new Set<string>();
+      while (true) {
+        visited.add(code);
+        const i = codeToIdx.get(code);
+        if (i === undefined) return code;
+        const parent = String(rows[i].parentProductCode || '');
+        if (!parent || visited.has(parent) || !codeToIdx.has(parent)) return code;
+        code = parent;
+      }
+    };
+
+    // Group row indices by root code
+    const groups = new Map<string, number[]>();
+    rows.forEach((_, i) => {
+      const root = findRoot(i);
+      if (!groups.has(root)) groups.set(root, []);
+      groups.get(root)!.push(i);
+    });
+
+    // Build merge map + chain map for contiguous groups only
+    const mergeMap = new Map<number, { span: number } | 'hidden'>();
+    const chainMap = new Map<number, number[]>(); // rowIndex → all group indices
+
+    for (const [, indices] of Array.from(groups.entries())) {
+      if (indices.length <= 1) continue;
+      indices.sort((a: number, b: number) => a - b);
+      const contiguous = indices.every((idx: number, i: number) => i === 0 || idx === indices[i - 1] + 1);
+      if (!contiguous) continue;
+
+      // Store chain for all members
+      for (const idx of indices) chainMap.set(idx, indices);
+      // First row shows name, rest hidden
+      mergeMap.set(indices[0], { span: indices.length });
+      for (let i = 1; i < indices.length; i++) mergeMap.set(indices[i], 'hidden');
+    }
+
+    return { mergeMap, chainMap };
+  }, [rows]);
+
+  const mergeCell = useCallback(
+    (rowIndex: number, colKey: string) => {
+      if (colKey !== 'name') return undefined;
+      return packagingGroups.mergeMap.get(rowIndex);
     },
-    {
-      accessorKey: 'name',
-      header: 'Nama',
+    [packagingGroups],
+  );
+
+  const getPackagingChain = useCallback(
+    (rowIndex: number): string[] => {
+      const indices = packagingGroups.chainMap.get(rowIndex);
+      if (!indices) return [rows[rowIndex]?._id as string];
+      return indices.map((i) => rows[i]._id as string);
     },
-    {
-      accessorKey: 'category.name',
-      header: 'Kategori',
-      cell: ({ row }) => row.original.category?.name || '-',
+    [packagingGroups, rows],
+  );
+
+  // ── Cell renderer override (category + supplier selects only) ──────────
+  const renderCellOverride = useCallback(
+    (row: RowData, col: ColDef, editing: boolean): ReactNode | undefined => {
+      // Category select — searchable combobox in edit mode
+      if (col.key === 'categoryName' && editing) {
+        const selectedName = String(editBuffer?.categoryName || '');
+        return (
+          <Popover open={catComboOpen} onOpenChange={setCatComboOpen}>
+            <PopoverTrigger asChild>
+              <button
+                className="flex h-7 w-full items-center justify-between border-0 bg-transparent px-2 text-xs outline-none"
+                type="button"
+              >
+                <span className="truncate">{selectedName || '-'}</span>
+                <ChevronsUpDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[200px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Cari kelompok..." className="h-8 text-xs" />
+                <CommandList>
+                  <CommandEmpty className="py-2 text-xs">Tidak ditemukan</CommandEmpty>
+                  <CommandGroup>
+                    <CommandItem
+                      value="-kosong-"
+                      onSelect={() => {
+                        setEditBuffer((prev) => prev ? { ...prev, categoryId: '', categoryName: '' } : prev);
+                        setCatComboOpen(false);
+                      }}
+                    >
+                      <span className="text-xs text-muted-foreground">-</span>
+                    </CommandItem>
+                    {categories.map((cat) => (
+                      <CommandItem
+                        key={cat.id}
+                        value={cat.name}
+                        onSelect={async () => {
+                          setEditBuffer((prev) => prev ? { ...prev, categoryId: cat.id, categoryName: cat.name } : prev);
+                          setCatComboOpen(false);
+                          if (autoCode && editingRowId === '__new__') {
+                            try {
+                              const nextCode = await productsService.getNextCode(cat.id, accessToken || undefined);
+                              setEditBuffer((prev) => prev ? { ...prev, code: nextCode } : prev);
+                            } catch { /* silent */ }
+                          }
+                        }}
+                      >
+                        <Check className={cn('mr-1 h-3 w-3', Number(editBuffer?.categoryId) === cat.id ? 'opacity-100' : 'opacity-0')} />
+                        <span className="text-xs">{cat.name}</span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+        );
+      }
+
+      // Nama Barang — edit mode: F10 copies name from previous row
+      if (col.key === 'name' && editing) {
+        const currentIdx = rows.findIndex((r) => r._id === row._id);
+        return (
+          <input
+            className="h-6 w-full border-0 bg-transparent px-2 text-xs outline-none"
+            type="text"
+            value={String(editBuffer?.name ?? '')}
+            onChange={(e) => setEditBuffer((prev) => prev ? { ...prev, name: e.target.value } : prev)}
+            placeholder="F10: Salin dari atas"
+            onKeyDown={(e) => {
+              if (e.key === 'F10') {
+                e.preventDefault();
+                const prevRow = currentIdx > 0 ? rows[currentIdx - 1] : null;
+                if (prevRow) {
+                  setEditBuffer((prev) => prev ? { ...prev, name: String(prevRow.name || '') } : prev);
+                }
+              }
+              if (e.key === 'Enter') saveRow();
+              if (e.key === 'Escape') cancelEdit();
+            }}
+          />
+        );
+      }
+
+      // Satuan — edit mode: input with datalist autocomplete
+      if (col.key === 'unit' && editing) {
+        return (
+          <>
+            <input
+              className="h-6 w-full border-0 bg-transparent px-2 text-xs outline-none"
+              type="text"
+              list="unit-suggestions"
+              value={String(editBuffer?.unit ?? '')}
+              onChange={(e) => setEditBuffer((prev) => prev ? { ...prev, unit: e.target.value } : prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveRow();
+                if (e.key === 'Escape') cancelEdit();
+              }}
+            />
+            <datalist id="unit-suggestions">
+              {unitSuggestions.map((u) => (
+                <option key={u} value={u} />
+              ))}
+            </datalist>
+          </>
+        );
+      }
+
+      // Kode Kemasan — edit mode: text input + F1 lookup button
+      if (col.key === 'parentProductCode' && editing) {
+        return (
+          <div className="flex items-center w-full">
+            <input
+              className="h-6 flex-1 border-0 bg-transparent px-2 text-xs outline-none min-w-0"
+              type="text"
+              value={String(editBuffer?.parentProductCode || '')}
+              onChange={(e) => setEditBuffer((prev) => prev ? { ...prev, parentProductCode: e.target.value } : prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'F1') { e.preventDefault(); openProductLookup(); }
+                if (e.key === 'Enter') saveRow();
+                if (e.key === 'Escape') cancelEdit();
+              }}
+              placeholder="F1: Cari"
+            />
+            <button
+              type="button"
+              className="h-6 w-6 flex items-center justify-center text-muted-foreground hover:text-foreground flex-shrink-0"
+              onClick={() => openProductLookup()}
+              tabIndex={-1}
+            >
+              <Search className="h-3 w-3" />
+            </button>
+          </div>
+        );
+      }
+
+      // Kode Kemasan — display mode: show code with package icon
+      if (col.key === 'parentProductCode' && !editing) {
+        const code = String(row.parentProductCode || '');
+        if (!code) return <span className="block truncate px-2 text-xs" />;
+        return (
+          <span className="flex items-center gap-1 truncate px-2 text-xs">
+            <Package className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+            {code}
+          </span>
+        );
+      }
+
+      // Supplier select — only in edit mode
+      if (col.key === 'supplierCode' && editing) {
+        return (
+          <select
+            className="h-7 w-full border-0 bg-transparent px-1 pr-5 text-xs outline-none"
+            value={String(editBuffer?.supplierId ?? '')}
+            onChange={(e) => {
+              const supId = e.target.value;
+              const sup = suppliers.find((s) => s.id === supId);
+              setEditBuffer((prev) => prev ? { ...prev, supplierId: supId, supplierCode: sup?.code || '' } : prev);
+            }}
+          >
+            <option value="">-</option>
+            {suppliers.map((sup) => (
+              <option key={sup.id} value={sup.id}>{sup.code} - {sup.name}</option>
+            ))}
+          </select>
+        );
+      }
+
+      // Return undefined to let SpreadsheetGrid's DefaultCell handle everything else
+      return undefined;
     },
-    {
-      accessorKey: 'unit',
-      header: 'Satuan',
-    },
-    {
-      accessorKey: 'costPrice',
-      header: 'Harga Beli',
-      cell: ({ row }) => Number(row.original.costPrice).toLocaleString('id-ID'),
-    },
-    {
-      accessorKey: 'sellPrice1',
-      header: 'Harga Jual 1',
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          <span>{Number(row.original.sellPrice1).toLocaleString('id-ID')}</span>
-          {row.original.isPriceLocked && <Lock className="h-3 w-3 text-muted-foreground" />}
-        </div>
-      ),
-    },
-    {
-      id: 'margin',
-      header: 'Margin',
-      cell: ({ row }) => {
-        const cost = Number(row.original.costPrice);
-        const sell = Number(row.original.sellPrice1);
-        if (cost <= 0) return '-';
-        return ((sell - cost) / cost * 100).toFixed(1) + '%';
-      },
-    },
-    {
-      accessorKey: 'stockActual',
-      header: 'Stok',
-      cell: ({ row }) => row.original.stockActual.toLocaleString('id-ID'),
-    },
-    {
-      accessorKey: 'isActive',
-      header: 'Status',
-      cell: ({ row }) => (row.original.isActive ? 'Aktif' : 'Non-Aktif'),
-    },
-  ];
+    [editBuffer, categories, suppliers, editingRowId, accessToken, catComboOpen],
+  );
+
+  // ── VB6 toolbar handlers ───────────────────────────────────────────────
+  const { openWindow } = useWindowStore();
+  const hk = getHotkeyMap();
+
+  const handlePrint = () => {
+    toast.info('Cetak data barang — fitur print sedang dalam pengembangan');
+  };
+
+  const handleOpenCategories = () => {
+    openWindow('/categories', 'Data Kelompok Barang', { width: 900, height: 600 });
+  };
+
+  const handleExport = () => {
+    // Export to CSV
+    const header = COLUMNS.map((c) => c.label).join(',');
+    const csvRows = rows
+      .filter((r) => r._id !== '__new__')
+      .map((r) => COLUMNS.map((c) => `"${String(r[c.key] ?? '').replace(/"/g, '""')}"`).join(','));
+    const csv = [header, ...csvRows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `data-barang-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success('Data barang berhasil di-export');
+  };
+
+  // F1 = Product lookup (when editing, only in active window)
+  // F8 = Klp Barang (when not editing, only in active window)
+  const isWindowActive = useWindowActive();
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!isWindowActive) return;
+      if (e.key === 'F1' && editingRowId) {
+        e.preventDefault();
+        openProductLookup();
+      }
+      if (e.key === hk.export) {
+        e.preventDefault();
+        handleOpenCategories();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [editingRowId, hk.export, isWindowActive]);
+
+  // ── Toolbar mode ──────────────────────────────────────────────────────
+  const toolbarMode: FormMode = editingRowId
+    ? (editingRowId === '__new__' ? 'add' : 'edit')
+    : 'view';
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Data Barang</h1>
-      </div>
-
-      {/* Toolbar (VB6: Command buttons) */}
-      <CRUDToolbar
-        mode={mode}
-        onAdd={handleAdd}
-        onEdit={handleEdit}
-        onSave={handleSubmit(handleSave)}
-        onDelete={() => setDeleteDialogOpen(true)}
-        onCancel={handleCancel}
-        loading={loading}
-        canEdit={!!selectedProduct}
-        canDelete={!!selectedProduct}
-      />
-
-      {/* Category Filter */}
-      <div className="flex items-center gap-2">
-        <Label>Filter Kategori:</Label>
-        <Select
-          value={filterCategoryId?.toString() ?? 'all'}
-          onValueChange={(val) => {
-            setFilterCategoryId(val === 'all' ? undefined : parseInt(val));
-            setPagination((prev) => ({ ...prev, page: 1 }));
-          }}
-        >
-          <SelectTrigger className="w-[200px]" data-testid="category-filter">
-            <SelectValue placeholder="Semua Kategori" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Semua Kategori</SelectItem>
-            {categories.map((cat) => (
-              <SelectItem key={cat.id} value={cat.id.toString()}>
-                {cat.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      {/* Data Grid */}
-      <div className="flex-1 overflow-hidden">
-        <DataTable
-          data={products}
-          columns={columns}
+    <div className="flex h-full flex-col gap-1.5 p-3">
+      {/* Row 1: CRUD toolbar + right-side options */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <CRUDToolbar
+          mode={toolbarMode}
+          onAdd={startAdd}
+          onEdit={() => selectedRowId && startEdit(selectedRowId)}
+          onSave={saveRow}
+          onDelete={() => setDeleteDialogOpen(true)}
+          onCancel={cancelEdit}
+          onPrint={handlePrint}
           loading={loading}
-          pagination={pagination}
-          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
-          searchValue={searchValue}
-          onSearch={setSearchValue}
-          searchPlaceholder="Cari kode, nama, atau barcode..."
-          onRowClick={handleRowClick}
-          selectedRowId={selectedProduct?.id}
-          getRowId={(row) => row.id}
-          compact
-          className="h-[300px]"
+          canEdit={!!selectedRowId}
+          canDelete={!!selectedRowId}
+          extraButtons={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleOpenCategories}
+              disabled={false}
+              className="gap-1.5 text-xs"
+            >
+              <FolderTree className="h-3.5 w-3.5" />
+              Klp Barang
+              <kbd className="ml-1 text-[10px] opacity-60">{hk.export}</kbd>
+            </Button>
+          }
         />
+        <div className="ml-auto flex items-center gap-2">
+          <label className="flex items-center gap-1 text-xs">
+            <Checkbox checked={autoCode} onCheckedChange={(v) => setAutoCode(!!v)} />
+            Auto Kode
+          </label>
+          <label className="flex items-center gap-1 text-xs">
+            <Checkbox checked={showInactive} onCheckedChange={(v) => setShowInactive(!!v)} />
+            Non-Aktif
+          </label>
+          <label className="flex items-center gap-1 text-xs">
+            <Checkbox checked={capitalize} onCheckedChange={(v) => setCapitalize(!!v)} />
+            Kapital
+          </label>
+          <label className="flex items-center gap-1 text-xs">
+            <Checkbox checked={aliasPanelOpen} onCheckedChange={() => toggleAliasPanel()} />
+            Alias
+          </label>
+          <Button variant="outline" size="sm" onClick={handleExport} disabled={!!editingRowId} className="h-7 gap-1 text-xs">
+            <FileSpreadsheet className="h-3 w-3" />
+            Export
+          </Button>
+        </div>
       </div>
 
-      {/* Edit Form (VB6: Frame at bottom) */}
-      <Card className="p-4">
-        <Tabs defaultValue="detail" className="w-full">
-          <TabsList>
-            <TabsTrigger value="detail">Detail Barang</TabsTrigger>
-            <TabsTrigger value="packaging">Kemasan</TabsTrigger>
-            <TabsTrigger value="aliases" disabled={!selectedProduct}>
-              Alias ({aliases.length})
-            </TabsTrigger>
-            <TabsTrigger value="breakpoints" disabled={!selectedProduct}>
-              Harga Breakpoint
-            </TabsTrigger>
-            <TabsTrigger value="fifo" disabled={!selectedProduct}>
-              Batch FIFO
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="detail" className="space-y-4">
-            <div className="grid grid-cols-4 gap-3">
-              {/* Row 1 */}
-              <div className="space-y-1">
-                <Label htmlFor="code">Kode Barang *</Label>
-                <Input
-                  id="code"
-                  {...register('code')}
-                  disabled={mode === 'view'}
-                  className={errors.code ? 'border-red-500' : ''}
-                />
-                {errors.code && <p className="text-xs text-red-500">{errors.code.message}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="barcode">Barcode *</Label>
-                <Input
-                  id="barcode"
-                  {...register('barcode')}
-                  disabled={mode === 'view'}
-                  className={errors.barcode ? 'border-red-500' : ''}
-                />
-                {errors.barcode && <p className="text-xs text-red-500">{errors.barcode.message}</p>}
-              </div>
-
-              <div className="col-span-2 space-y-1">
-                <Label htmlFor="name">Nama Barang *</Label>
-                <Input
-                  id="name"
-                  {...register('name')}
-                  disabled={mode === 'view'}
-                  className={errors.name ? 'border-red-500' : ''}
-                />
-                {errors.name && <p className="text-xs text-red-500">{errors.name.message}</p>}
-              </div>
-
-              {/* Row 2 */}
-              <div className="space-y-1">
-                <Label htmlFor="unit">Satuan *</Label>
-                <Input id="unit" {...register('unit')} disabled={mode === 'view'} className={errors.unit ? 'border-red-500' : ''} />
-                {errors.unit && <p className="text-xs text-red-500">{errors.unit.message}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="costPrice">Harga Beli *</Label>
-                <Input
-                  id="costPrice"
-                  {...register('costPrice')}
-                  disabled={mode === 'view'}
-                  className={errors.costPrice ? 'border-red-500' : ''}
-                />
-                {errors.costPrice && <p className="text-xs text-red-500">{errors.costPrice.message}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="sellPrice1">Harga Jual 1 *</Label>
-                <Input
-                  id="sellPrice1"
-                  {...register('sellPrice1')}
-                  disabled={mode === 'view'}
-                  className={errors.sellPrice1 ? 'border-red-500' : ''}
-                />
-                {errors.sellPrice1 && <p className="text-xs text-red-500">{errors.sellPrice1.message}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="sellPrice2">Harga Jual 2</Label>
-                <Input id="sellPrice2" {...register('sellPrice2')} disabled={mode === 'view'} />
-              </div>
-
-              {/* Row 3 */}
-              <div className="space-y-1">
-                <Label htmlFor="sellPrice3">Harga Jual 3</Label>
-                <Input id="sellPrice3" {...register('sellPrice3')} disabled={mode === 'view'} />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="sellPrice4">Harga Jual 4</Label>
-                <Input id="sellPrice4" {...register('sellPrice4')} disabled={mode === 'view'} />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="minStock">Stok Minimum</Label>
-                <Input id="minStock" {...register('minStock')} disabled={mode === 'view'} />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="maxStock">Stok Maksimum</Label>
-                <Input id="maxStock" {...register('maxStock')} disabled={mode === 'view'} />
-              </div>
-
-              {/* Row 4 */}
-              <div className="space-y-1">
-                <Label htmlFor="defaultDiscount">Diskon Default (%)</Label>
-                <Input id="defaultDiscount" {...register('defaultDiscount')} disabled={mode === 'view'} />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="taxRate">Pajak (%)</Label>
-                <Input
-                  id="taxRate"
-                  type="number"
-                  {...register('taxRate', { valueAsNumber: true })}
-                  disabled={mode === 'view'}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="categoryId">Kategori</Label>
-                <Select
-                  value={categoryId?.toString()}
-                  onValueChange={(val) => setValue('categoryId', parseInt(val))}
-                  disabled={mode === 'view'}
+      {/* Row 2: Search + category filter */}
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <select
+          className="h-7 rounded border bg-background px-1.5 text-xs"
+          value={searchField}
+          onChange={(e) => setSearchField(e.target.value)}
+          disabled={!!editingRowId}
+        >
+          <option value="all">Semua</option>
+          <option value="code">Kode</option>
+          <option value="name">Nama</option>
+          <option value="barcode">Barcode</option>
+        </select>
+        <Input
+          placeholder="Cari barang..."
+          value={searchValue}
+          onChange={(e) => setSearchValue(e.target.value)}
+          className="h-7 w-[200px] text-xs"
+          disabled={!!editingRowId}
+        />
+        <Popover open={categoryFilterOpen} onOpenChange={setCategoryFilterOpen}>
+          <PopoverTrigger asChild>
+            <Button variant="outline" size="sm" className="h-7 w-[160px] justify-between text-xs">
+              {filterCategoryId
+                ? categories.find((c) => c.id === filterCategoryId)?.name ?? 'Semua'
+                : 'Semua Kelompok'}
+              <ChevronsUpDown className="ml-1 h-3 w-3 opacity-50" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-[220px] p-0">
+            <Command>
+              <CommandInput placeholder="Cari kelompok barang..." />
+              <CommandList className="max-h-[200px]">
+                <CommandEmpty>Tidak ditemukan</CommandEmpty>
+                <CommandGroup>
+                  <CommandItem onSelect={() => { setFilterCategoryId(undefined); setCategoryFilterOpen(false); }}>
+                    <Check className={`mr-2 h-4 w-4 ${!filterCategoryId ? 'opacity-100' : 'opacity-0'}`} />
+                    Semua Kelompok
+                  </CommandItem>
+                  {categories.map((cat) => (
+                    <CommandItem key={cat.id} onSelect={() => { setFilterCategoryId(cat.id); setCategoryFilterOpen(false); }}>
+                      <Check className={`mr-2 h-4 w-4 ${filterCategoryId === cat.id ? 'opacity-100' : 'opacity-0'}`} />
+                      {cat.name}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+              <div className="border-t p-1">
+                <button
+                  type="button"
+                  className="flex w-full items-center rounded-sm px-2 py-1.5 text-sm text-primary font-medium hover:bg-accent"
+                  onClick={() => { setCategoryFilterOpen(false); handleOpenCategories(); }}
                 >
-                  <SelectTrigger id="categoryId">
-                    <SelectValue placeholder="Pilih kategori" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {categories.map((cat) => (
-                      <SelectItem key={cat.id} value={cat.id.toString()}>
-                        {cat.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <PlusCircle className="mr-2 h-4 w-4" /> Tambah Kelompok Baru
+                </button>
               </div>
+            </Command>
+          </PopoverContent>
+        </Popover>
+        <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => resetAndLoad()} disabled={!!editingRowId}>
+          <Search className="h-3 w-3" />
+          Cari
+        </Button>
+        {(filterCategoryId || searchValue) && (
+          <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setFilterCategoryId(undefined); setSearchValue(''); }}>
+            <X className="h-3 w-3" />
+            Reset
+          </Button>
+        )}
+      </div>
 
-              <div className="space-y-1">
-                <Label htmlFor="defaultSupplierId">Supplier Default</Label>
-                <Select
-                  value={defaultSupplierId}
-                  onValueChange={(val) => setValue('defaultSupplierId', val)}
-                  disabled={mode === 'view'}
-                >
-                  <SelectTrigger id="defaultSupplierId">
-                    <SelectValue placeholder="Pilih supplier" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {suppliers.map((sup) => (
-                      <SelectItem key={sup.id} value={sup.id}>
-                        {sup.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+      {/* ── Spreadsheet + Alias Panel container ──────────────────────────── */}
+      <div className="flex flex-1 gap-0 overflow-hidden">
+        <SpreadsheetGrid
+          columns={COLUMNS}
+          rows={rows}
+          selectedRowId={selectedRowId}
+          editingRowId={editingRowId}
+          editBuffer={editBuffer}
+          onSelectRow={setSelectedRowId}
+          onStartEdit={startEdit}
+          onUpdateBuffer={updateBuffer}
+          onSaveRow={saveRow}
+          onCancelEdit={cancelEdit}
+          onLoadMore={loadMore}
+          loading={loading}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          renderCellOverride={renderCellOverride}
+          mergeCell={mergeCell}
+          sortKey={sortBy}
+          sortOrder={sortOrder}
+          onSort={handleSort}
+          infoBar={<span>{rows.filter((r) => r._id !== '__new__').length} / {total} barang</span>}
+        />
 
-              {/* Row 5 */}
-              <div className="space-y-1">
-                <Label htmlFor="commissionPct">Komisi (%)</Label>
-                <Input id="commissionPct" {...register('commissionPct')} disabled={mode === 'view'} />
+        {/* ── Alias Side Panel ──────────────────────────────────────────────── */}
+        {aliasPanelOpen && (
+          <div className="w-[300px] flex-shrink-0 border rounded-md ml-2 flex flex-col bg-background">
+            {/* Panel header */}
+            <div className="flex items-center justify-between border-b px-3 py-2 bg-muted/50">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-semibold truncate">Alias Barcode</h3>
+                {selectedRowId && selectedRowId !== '__new__' && (
+                  <p className="text-xs text-muted-foreground truncate">
+                    {rows.find((r) => r._id === selectedRowId)?.code as string} — {rows.find((r) => r._id === selectedRowId)?.name as string}
+                  </p>
+                )}
               </div>
-
-              <div className="col-span-3 space-y-1">
-                <Label htmlFor="imageUrl">URL Gambar</Label>
-                <Input id="imageUrl" {...register('imageUrl')} disabled={mode === 'view'} placeholder="https://..." />
-              </div>
-
-              {/* Row 6 */}
-              <div className="flex items-center space-x-2">
-                <Checkbox id="isService" checked={isService} onCheckedChange={(checked) => setValue('isService', !!checked)} disabled={mode === 'view'} />
-                <Label htmlFor="isService" className="cursor-pointer">
-                  Barang Jasa
-                </Label>
-              </div>
-
-              <div className="flex items-center space-x-2">
-                <Checkbox id="isActive" checked={isActive} onCheckedChange={(checked) => setValue('isActive', !!checked)} disabled={mode === 'view'} />
-                <Label htmlFor="isActive" className="cursor-pointer">
-                  Aktif
-                </Label>
-              </div>
-
-              <div className="flex items-center space-x-2">
-                <Checkbox id="isPriceLocked" checked={isPriceLocked} onCheckedChange={(checked) => setValue('isPriceLocked', !!checked)} disabled={mode === 'view'} />
-                <Label htmlFor="isPriceLocked" className="cursor-pointer">
-                  Kunci Harga
-                </Label>
-              </div>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="packaging" className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              {/* Packaging Level 1 */}
-              <div className="space-y-2">
-                <h3 className="font-semibold text-sm">Kemasan Level 1</h3>
-                <div className="space-y-1">
-                  <Label htmlFor="packaging1Name">Satuan 1</Label>
-                  <Input
-                    id="packaging1Name"
-                    {...register('packaging1Name')}
-                    disabled={mode === 'view'}
-                    placeholder="Contoh: Box"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="packaging1Qty">Isi 1 (Konversi)</Label>
-                  <Input
-                    id="packaging1Qty"
-                    {...register('packaging1Qty')}
-                    disabled={mode === 'view'}
-                    placeholder="Contoh: 12"
-                  />
-                </div>
-              </div>
-
-              {/* Packaging Level 2 */}
-              <div className="space-y-2">
-                <h3 className="font-semibold text-sm">Kemasan Level 2</h3>
-                <div className="space-y-1">
-                  <Label htmlFor="packaging2Name">Satuan 2</Label>
-                  <Input
-                    id="packaging2Name"
-                    {...register('packaging2Name')}
-                    disabled={mode === 'view'}
-                    placeholder="Contoh: Karton"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="packaging2Qty">Isi 2 (Konversi)</Label>
-                  <Input
-                    id="packaging2Qty"
-                    {...register('packaging2Qty')}
-                    disabled={mode === 'view'}
-                    placeholder="Contoh: 144"
-                  />
-                </div>
-              </div>
+              <Button variant="ghost" size="sm" className="h-7 w-7 p-0 ml-1" onClick={toggleAliasPanel}>
+                <X className="h-4 w-4" />
+              </Button>
             </div>
 
-            <div className="space-y-2">
-              <h3 className="font-semibold text-sm">Harga Breakpoint (Informasi)</h3>
-              <p className="text-xs text-muted-foreground">
-                Harga breakpoint dikelola di backend melalui minQuantity per produk
-              </p>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="aliases" className="space-y-3">
-            {mode !== 'view' && (
-              <div className="flex gap-2">
-                <Input
-                  placeholder="Tambah alias baru..."
-                  value={newAlias}
-                  onChange={(e) => setNewAlias(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddAlias();
-                    }
-                  }}
-                />
-                <Button onClick={handleAddAlias} size="sm">
-                  <Plus className="h-4 w-4 mr-1" />
-                  Tambah
-                </Button>
-              </div>
-            )}
-
-            <div className="space-y-1">
-              {aliases.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Belum ada alias</p>
+            {/* Panel body */}
+            <div className="flex-1 overflow-y-auto px-3 py-2">
+              {!selectedRowId || selectedRowId === '__new__' ? (
+                <p className="text-sm text-muted-foreground text-center py-8">Pilih produk terlebih dahulu</p>
+              ) : aliases.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-8">Belum ada alias</p>
               ) : (
-                aliases.map((alias) => (
-                  <div key={alias.id} className="flex items-center justify-between rounded-md border px-3 py-2">
-                    <span className="text-sm">{alias.alias}</span>
-                    {mode !== 'view' && (
-                      <Button variant="ghost" size="sm" onClick={() => handleDeleteAlias(alias.id)} className="h-6 w-6 p-0">
-                        <Trash2 className="h-3 w-3 text-destructive" />
+                <div className="space-y-1">
+                  {aliases.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-muted/50">
+                      <span className="text-sm font-mono truncate">{a.aliasCode}</span>
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-destructive hover:text-destructive flex-shrink-0" onClick={() => removeAlias(a.id)} disabled={aliasLoading}>
+                        <Trash2 className="h-3.5 w-3.5" />
                       </Button>
-                    )}
-                  </div>
-                ))
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
-          </TabsContent>
 
-          <TabsContent value="breakpoints" className="space-y-3">
-            {prices.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Belum ada harga breakpoint</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 text-left">Level</th>
-                    <th className="py-2 text-left">Qty Minimum</th>
-                    <th className="py-2 text-left">Harga Jual</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {prices.map((p, idx) => (
-                    <tr key={idx} className="border-b">
-                      <td className="py-2">{p.priceType}</td>
-                      <td className="py-2">{p.minQuantity}</td>
-                      <td className="py-2">{Number(p.sellPrice).toLocaleString('id-ID')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            {/* Panel footer — add alias input */}
+            {selectedRowId && selectedRowId !== '__new__' && (
+              <div className="border-t px-3 py-2">
+                <div className="flex gap-1.5">
+                  <Input
+                    placeholder="Kode barcode alias..."
+                    value={newAlias}
+                    onChange={(e) => setNewAlias(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') addAlias(); }}
+                    className="flex-1 h-8 text-sm"
+                  />
+                  <Button onClick={addAlias} disabled={aliasLoading || !newAlias.trim()} size="sm" className="h-8">
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
             )}
-          </TabsContent>
+          </div>
+        )}
+      </div>
 
-          <TabsContent value="fifo" className="space-y-3">
-            {fifoBatches.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Belum ada batch FIFO aktif</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 text-left">Tgl Pembelian</th>
-                    <th className="py-2 text-left">No Faktur</th>
-                    <th className="py-2 text-left">Sisa</th>
-                    <th className="py-2 text-left">Harga Beli</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {fifoBatches.map((b: any, idx: number) => (
-                    <tr key={idx} className="border-b">
-                      <td className="py-2">{b.purchaseDate ? new Date(b.purchaseDate).toLocaleDateString('id-ID') : '-'}</td>
-                      <td className="py-2 font-mono text-xs">{b.invoice || b.purchaseHeader?.invoiceNumber || '-'}</td>
-                      <td className="py-2">{b.remaining}</td>
-                      <td className="py-2">{Number(b.costPrice).toLocaleString('id-ID')}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </TabsContent>
-        </Tabs>
-      </Card>
-
-      {/* Delete Confirmation Dialog */}
+      {/* Delete Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Hapus Produk</DialogTitle>
             <DialogDescription>
-              Yakin ingin menghapus produk <strong>{selectedProduct?.name}</strong>? Tindakan ini tidak dapat dibatalkan.
+              Yakin ingin menghapus produk <strong>{rows.find((r) => r._id === selectedRowId)?.name as string}</strong>?
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
-              Batal
-            </Button>
-            <Button variant="destructive" onClick={handleDelete} disabled={loading}>
+            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>Batal</Button>
+            <Button variant="destructive" onClick={deleteRow} disabled={loading}>
               {loading ? 'Menghapus...' : 'Hapus'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Product Lookup Dialog (F1 on Kode Kemasan) */}
+      <Dialog open={productLookupOpen} onOpenChange={(open) => { if (!open) { setLookupSearch(''); setLookupResults([]); } setProductLookupOpen(open); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cari Barang — Kode Kemasan</DialogTitle>
+            <DialogDescription>Pilih produk induk untuk satuan bertingkat. Tekan F1 pada kolom Kode Kemasan untuk membuka.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Input
+              placeholder="Cari kode / nama barang..."
+              value={lookupSearch}
+              onChange={(e) => searchLookupProducts(e.target.value)}
+              autoFocus
+              className="text-sm"
+            />
+            <div className="max-h-[300px] overflow-y-auto rounded-md border">
+              {lookupLoading ? (
+                <p className="p-3 text-sm text-muted-foreground text-center">Mencari...</p>
+              ) : lookupResults.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground text-center">
+                  {lookupSearch ? 'Tidak ditemukan' : 'Ketik untuk mencari barang'}
+                </p>
+              ) : (
+                lookupResults.map((p) => (
+                  <button
+                    key={p.id}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent transition-colors border-b last:border-b-0"
+                    onClick={() => handleSelectLookupProduct(p)}
+                  >
+                    <span className="font-mono text-xs w-[100px] flex-shrink-0">{p.code}</span>
+                    <span className="truncate">{p.name}</span>
+                    <span className="text-xs text-muted-foreground ml-auto flex-shrink-0">{p.unit}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
     </div>
   );
 }

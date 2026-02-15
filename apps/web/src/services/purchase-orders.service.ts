@@ -37,16 +37,16 @@ export const purchaseOrdersService = {
 
   async getOrder(id: string, token?: string) {
     const res = await apiClient.get<{ data: PurchaseOrder }>(`/orders/${id}`, { token });
-    return res.data;
+    return res?.data;
   },
 
   async createOrder(data: any, token?: string) {
     const res = await apiClient.post<{ message: string; data: PurchaseOrder }>('/orders', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async receiveOrder(id: string, token?: string) {
     const res = await apiClient.post<{ message: string; data: any }>(`/orders/${id}/receive`, {}, { token });
-    return res.data;
+    return res?.data;
   },
 };

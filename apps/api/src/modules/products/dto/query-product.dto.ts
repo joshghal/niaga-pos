@@ -40,7 +40,7 @@ export class QueryProductDto {
   @IsIn(['name', 'code', 'createdAt', 'updatedAt', 'purchasePrice', 'costPrice', 'stockActual'], {
     message: 'sortBy harus salah satu dari: name, code, createdAt, updatedAt, purchasePrice, costPrice, stockActual',
   })
-  sortBy?: string = 'name';
+  sortBy?: string = 'createdAt';
 
   @IsOptional()
   @IsString({ message: 'sortOrder harus berupa teks' })

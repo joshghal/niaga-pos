@@ -18,7 +18,12 @@ async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
   // ── Security headers ────────────────────────────────────────────────
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginOpenerPolicy: false,
+    }),
+  );
 
   // ── Cookie parser (required for HttpOnly token cookies) ─────────────
   app.use(cookieParser());
@@ -27,12 +32,8 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
 
   // ── CORS with credentials ───────────────────────────────────────────
-  const corsOrigin = configService.get<string>(
-    'CORS_ORIGIN',
-    'http://localhost:3000',
-  );
   app.enableCors({
-    origin: corsOrigin.split(',').map((o) => o.trim()),
+    origin: true,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
@@ -56,10 +57,10 @@ async function bootstrap() {
 
   // ── Start ───────────────────────────────────────────────────────────
   const port = configService.get<number>('PORT', 3001);
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 
-  logger.log(`API running on http://localhost:${port}`);
-  logger.log(`CORS allowed origins: ${corsOrigin}`);
+  logger.log(`API running on http://0.0.0.0:${port}`);
+  logger.log(`CORS: all origins allowed`);
   logger.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 }
 

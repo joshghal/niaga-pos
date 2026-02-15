@@ -45,7 +45,7 @@ export default function StockCardPage() {
     async (search: string) => {
       if (!accessToken) return [];
       const res = await productsService.getProducts({ search, limit: 20 }, accessToken);
-      return res.data.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` }));
+      return (res?.data ?? []).map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` }));
     },
     [accessToken],
   );

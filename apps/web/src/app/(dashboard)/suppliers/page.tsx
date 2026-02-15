@@ -1,71 +1,88 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
-import { ColumnDef } from '@tanstack/react-table';
 import { useAuthStore } from '@/hooks/use-auth';
 import { suppliersService, Supplier } from '@/services/suppliers.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
-import { DataTable } from '@/components/shared/data-table';
+import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Card } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { History, X } from 'lucide-react';
 
-const supplierSchema = z.object({
-  code: z.string().min(1, 'Kode supplier wajib diisi'),
-  name: z.string().min(1, 'Nama supplier wajib diisi'),
-  address: z.string().min(1, 'Alamat wajib diisi'),
-  phone: z.string().min(1, 'Telepon wajib diisi'),
-  contactPerson: z.string().optional(),
-});
+const PAGE_SIZE = 50;
 
-type SupplierFormData = z.infer<typeof supplierSchema>;
+const columns: ColDef[] = [
+  { key: 'code', label: 'Kode', width: 120, frozen: true, type: 'text', required: true },
+  { key: 'name', label: 'Nama', width: 200, frozen: true, type: 'text', required: true },
+  { key: 'address', label: 'Alamat', width: 250, type: 'text', required: true },
+  { key: 'phone', label: 'Telepon', width: 130, type: 'text', required: true },
+  { key: 'contactPerson', label: 'Kontak', width: 150, type: 'text' },
+  { key: 'outstandingAp', label: 'Hutang', width: 120, type: 'number', readOnly: true },
+];
+
+function supplierToRow(s: Supplier): RowData {
+  return {
+    _id: s.id,
+    code: s.code,
+    name: s.name,
+    address: s.address || '',
+    phone: s.phone || '',
+    contactPerson: s.contactPerson || '',
+    outstandingAp: Number(s.outstandingAp || 0),
+  };
+}
+
+function emptyRow(): RowData {
+  return { _id: '__new__', code: '', name: '', address: '', phone: '', contactPerson: '', outstandingAp: 0 };
+}
 
 export default function SuppliersPage() {
   const { accessToken } = useAuthStore();
-  const [mode, setMode] = useState<FormMode>('view');
+  const [rows, setRows] = useState<RowData[]>([]);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editBuffer, setEditBuffer] = useState<RowData | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
-  const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [purchaseHistory, setPurchaseHistory] = useState<any[]>([]);
 
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<SupplierFormData>({
-    resolver: zodResolver(supplierSchema),
-  });
+  const mode: FormMode = editingRowId ? (editingRowId === '__new__' ? 'add' : 'edit') : 'view';
 
-  useEffect(() => {
-    loadSuppliers();
-  }, [pagination.page, searchValue]);
-
-  const loadSuppliers = async () => {
+  const loadSuppliers = useCallback(async (pageNum: number, append: boolean) => {
     try {
-      setLoading(true);
+      if (append) setLoadingMore(true); else setLoading(true);
       const result = await suppliersService.getSuppliers(
-        { page: pagination.page, limit: pagination.limit, search: searchValue },
+        { page: pageNum, limit: PAGE_SIZE, search: searchValue },
         accessToken || undefined,
       );
-      setSuppliers(result.data);
-      setPagination((prev) => ({ ...prev, total: result.meta.total, totalPages: result.meta.totalPages }));
+      const newRows = result.data.map(supplierToRow);
+      setRows((prev) => append ? [...prev, ...newRows] : newRows);
+      setTotal(result.meta.total);
+      setHasMore(pageNum < result.meta.totalPages);
+      setPage(pageNum);
     } catch (error: any) {
       toast.error('Gagal memuat data supplier: ' + error.message);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
-  };
+  }, [accessToken, searchValue]);
+
+  useEffect(() => {
+    loadSuppliers(1, false);
+  }, [searchValue]);
+
+  const loadMore = useCallback(() => {
+    if (!loadingMore && hasMore) loadSuppliers(page + 1, true);
+  }, [loadingMore, hasMore, page, loadSuppliers]);
 
   const loadPurchaseHistory = async (supplierId: string) => {
     try {
@@ -76,43 +93,52 @@ export default function SuppliersPage() {
     }
   };
 
+  // ── CRUD handlers ──
   const handleAdd = () => {
-    setMode('add');
-    setSelectedSupplier(null);
-    setPurchaseHistory([]);
-    reset({
-      code: '',
-      name: '',
-      address: '',
-      phone: '',
-      contactPerson: '',
-    });
+    const newRow = emptyRow();
+    setRows((prev) => [...prev, newRow]);
+    setSelectedRowId('__new__');
+    setEditingRowId('__new__');
+    setEditBuffer({ ...newRow });
   };
 
   const handleEdit = () => {
-    if (!selectedSupplier) return;
-    setMode('edit');
-    reset({
-      code: selectedSupplier.code,
-      name: selectedSupplier.name,
-      address: selectedSupplier.address,
-      phone: selectedSupplier.phone,
-      contactPerson: selectedSupplier.contactPerson || '',
-    });
+    if (!selectedRowId || selectedRowId === '__new__') return;
+    const row = rows.find((r) => r._id === selectedRowId);
+    if (!row) return;
+    setEditingRowId(selectedRowId);
+    setEditBuffer({ ...row });
   };
 
-  const handleSave = async (data: SupplierFormData) => {
+  const handleSave = async () => {
+    if (!editBuffer) return;
+    // Validate required fields
+    for (const col of columns) {
+      if (col.required && !col.readOnly && !editBuffer[col.key]) {
+        toast.error(`${col.label} wajib diisi`);
+        return;
+      }
+    }
     try {
       setLoading(true);
-      if (mode === 'add') {
-        await suppliersService.createSupplier(data, accessToken || undefined);
+      const dto = {
+        code: String(editBuffer.code),
+        name: String(editBuffer.name),
+        address: String(editBuffer.address),
+        phone: String(editBuffer.phone),
+        contactPerson: String(editBuffer.contactPerson || ''),
+      };
+      if (editingRowId === '__new__') {
+        await suppliersService.createSupplier(dto, accessToken || undefined);
         toast.success('Supplier berhasil ditambahkan');
-      } else if (mode === 'edit' && selectedSupplier) {
-        await suppliersService.updateSupplier(selectedSupplier.id, data, accessToken || undefined);
+      } else {
+        await suppliersService.updateSupplier(editingRowId!, dto, accessToken || undefined);
         toast.success('Supplier berhasil diubah');
       }
-      setMode('view');
-      loadSuppliers();
+      setEditingRowId(null);
+      setEditBuffer(null);
+      setSelectedRowId(null);
+      loadSuppliers(1, false);
     } catch (error: any) {
       toast.error('Gagal menyimpan supplier: ' + error.message);
     } finally {
@@ -120,15 +146,23 @@ export default function SuppliersPage() {
     }
   };
 
+  const handleCancel = () => {
+    if (editingRowId === '__new__') {
+      setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+    }
+    setEditingRowId(null);
+    setEditBuffer(null);
+  };
+
   const handleDelete = async () => {
-    if (!selectedSupplier) return;
+    if (!selectedRowId) return;
     try {
       setLoading(true);
-      await suppliersService.deleteSupplier(selectedSupplier.id, accessToken || undefined);
+      await suppliersService.deleteSupplier(selectedRowId, accessToken || undefined);
       toast.success('Supplier berhasil dihapus');
-      setSelectedSupplier(null);
+      setSelectedRowId(null);
       setDeleteDialogOpen(false);
-      loadSuppliers();
+      loadSuppliers(1, false);
     } catch (error: any) {
       toast.error('Gagal menghapus supplier: ' + error.message);
     } finally {
@@ -136,201 +170,115 @@ export default function SuppliersPage() {
     }
   };
 
-  const handleCancel = () => {
-    setMode('view');
-    setSelectedSupplier(null);
-    reset();
+  const handleSelectRow = (id: string) => {
+    setSelectedRowId(id);
+    if (historyOpen) loadPurchaseHistory(id);
   };
 
-  const handleRowClick = (supplier: Supplier) => {
-    if (mode === 'view') {
-      setSelectedSupplier(supplier);
-      reset({
-        code: supplier.code,
-        name: supplier.name,
-        address: supplier.address,
-        phone: supplier.phone,
-        contactPerson: supplier.contactPerson || '',
-      });
-      loadPurchaseHistory(supplier.id);
+  const toggleHistory = () => {
+    if (!historyOpen && selectedRowId && selectedRowId !== '__new__') {
+      loadPurchaseHistory(selectedRowId);
     }
+    setHistoryOpen((v) => !v);
   };
-
-  const columns: ColumnDef<Supplier>[] = [
-    {
-      accessorKey: 'code',
-      header: 'Kode',
-      cell: ({ row }) => <span className="font-mono text-xs">{row.original.code}</span>,
-    },
-    {
-      accessorKey: 'name',
-      header: 'Nama',
-    },
-    {
-      accessorKey: 'address',
-      header: 'Alamat',
-      cell: ({ row }) => <span className="truncate max-w-[250px]">{row.original.address}</span>,
-    },
-    {
-      accessorKey: 'phone',
-      header: 'Telepon',
-    },
-    {
-      accessorKey: 'contactPerson',
-      header: 'Contact Person',
-      cell: ({ row }) => row.original.contactPerson || '-',
-    },
-    {
-      accessorKey: 'outstandingAp',
-      header: 'Saldo Hutang',
-      cell: ({ row }) => Number(row.original.outstandingAp).toLocaleString('id-ID'),
-    },
-  ];
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Data Supplier</h1>
-      </div>
-
-      {/* Toolbar */}
+    <div className="flex h-full flex-col gap-1.5 p-3">
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}
         onEdit={handleEdit}
-        onSave={handleSubmit(handleSave)}
+        onSave={handleSave}
         onDelete={() => setDeleteDialogOpen(true)}
         onCancel={handleCancel}
         loading={loading}
-        canEdit={!!selectedSupplier}
-        canDelete={!!selectedSupplier}
+        canEdit={!!selectedRowId && selectedRowId !== '__new__'}
+        canDelete={!!selectedRowId && selectedRowId !== '__new__'}
+        extraButtons={
+          <>
+            <Input
+              placeholder="Cari kode, nama, atau telepon..."
+              value={searchValue}
+              onChange={(e) => setSearchValue(e.target.value)}
+              className="h-7 w-56 text-xs"
+              disabled={!!editingRowId}
+            />
+            <Button
+              variant={historyOpen ? 'secondary' : 'outline'}
+              size="sm"
+              className="gap-1.5 text-xs"
+              onClick={toggleHistory}
+              disabled={!!editingRowId}
+            >
+              <History className="h-3.5 w-3.5" />
+              Riwayat
+            </Button>
+          </>
+        }
       />
 
-      {/* Data Grid */}
-      <div className="flex-1 overflow-hidden">
-        <DataTable
-          data={suppliers}
-          columns={columns}
-          loading={loading}
-          pagination={pagination}
-          onPageChange={(page) => setPagination((prev) => ({ ...prev, page }))}
-          searchValue={searchValue}
-          onSearch={setSearchValue}
-          searchPlaceholder="Cari kode, nama, atau telepon..."
-          onRowClick={handleRowClick}
-          selectedRowId={selectedSupplier?.id}
-          getRowId={(row) => row.id}
-          compact
-          className="h-[350px]"
-        />
-      </div>
+      <div className="flex flex-1 gap-3 overflow-hidden">
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <SpreadsheetGrid
+            columns={columns}
+            rows={rows}
+            selectedRowId={selectedRowId}
+            editingRowId={editingRowId}
+            editBuffer={editBuffer}
+            onSelectRow={handleSelectRow}
+            onStartEdit={(id) => {
+              setSelectedRowId(id);
+              const row = rows.find((r) => r._id === id);
+              if (row) { setEditingRowId(id); setEditBuffer({ ...row }); }
+            }}
+            onUpdateBuffer={(key, value) => setEditBuffer((prev) => prev ? { ...prev, [key]: value } : null)}
+            onSaveRow={handleSave}
+            onCancelEdit={handleCancel}
+            onLoadMore={loadMore}
+            loading={loading}
+            hasMore={hasMore}
+            loadingMore={loadingMore}
+            infoBar={<span>{total} supplier</span>}
+          />
+        </div>
 
-      {/* Edit Form */}
-      <Card className="p-4">
-        <Tabs defaultValue="detail" className="w-full">
-          <TabsList>
-            <TabsTrigger value="detail">Detail Supplier</TabsTrigger>
-            <TabsTrigger value="purchases" disabled={!selectedSupplier}>
-              Riwayat Pembelian ({purchaseHistory.length})
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="detail" className="space-y-4">
-            <div className="grid grid-cols-3 gap-3">
-              {/* Row 1 */}
-              <div className="space-y-1">
-                <Label htmlFor="code">Kode Supplier *</Label>
-                <Input
-                  id="code"
-                  {...register('code')}
-                  disabled={mode === 'view'}
-                  className={errors.code ? 'border-red-500' : ''}
-                />
-                {errors.code && <p className="text-xs text-red-500">{errors.code.message}</p>}
-              </div>
-
-              <div className="col-span-2 space-y-1">
-                <Label htmlFor="name">Nama Supplier *</Label>
-                <Input
-                  id="name"
-                  {...register('name')}
-                  disabled={mode === 'view'}
-                  className={errors.name ? 'border-red-500' : ''}
-                />
-                {errors.name && <p className="text-xs text-red-500">{errors.name.message}</p>}
-              </div>
-
-              {/* Row 2 */}
-              <div className="col-span-2 space-y-1">
-                <Label htmlFor="address">Alamat *</Label>
-                <Input
-                  id="address"
-                  {...register('address')}
-                  disabled={mode === 'view'}
-                  className={errors.address ? 'border-red-500' : ''}
-                />
-                {errors.address && <p className="text-xs text-red-500">{errors.address.message}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="phone">Telepon *</Label>
-                <Input
-                  id="phone"
-                  {...register('phone')}
-                  disabled={mode === 'view'}
-                  className={errors.phone ? 'border-red-500' : ''}
-                />
-                {errors.phone && <p className="text-xs text-red-500">{errors.phone.message}</p>}
-              </div>
-
-              {/* Row 3 */}
-              <div className="space-y-1">
-                <Label htmlFor="contactPerson">Contact Person</Label>
-                <Input id="contactPerson" {...register('contactPerson')} disabled={mode === 'view'} />
-              </div>
-
-              {selectedSupplier && (
-                <div className="space-y-1">
-                  <Label className="text-muted-foreground">Saldo Hutang</Label>
-                  <div className="rounded-md bg-muted px-3 py-2 text-sm font-semibold">
-                    Rp {Number(selectedSupplier.outstandingAp).toLocaleString('id-ID')}
-                  </div>
-                </div>
-              )}
+        {/* Purchase history side panel */}
+        {historyOpen && (
+          <div className="w-80 flex-shrink-0 rounded-md border bg-background p-3 overflow-y-auto">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-semibold">Riwayat Pembelian</h3>
+              <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(false)}>
+                <X className="h-3.5 w-3.5" />
+              </Button>
             </div>
-          </TabsContent>
-
-          <TabsContent value="purchases" className="space-y-3">
-            {purchaseHistory.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Belum ada riwayat pembelian</p>
+            {!selectedRowId || selectedRowId === '__new__' ? (
+              <p className="text-xs text-muted-foreground">Pilih supplier untuk melihat riwayat</p>
+            ) : purchaseHistory.length === 0 ? (
+              <p className="text-xs text-muted-foreground">Belum ada riwayat pembelian</p>
             ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 text-left">Tanggal</th>
-                    <th className="py-2 text-left">No Faktur</th>
-                    <th className="py-2 text-left">Tipe</th>
-                    <th className="py-2 text-left">Total</th>
-                    <th className="py-2 text-left">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {purchaseHistory.map((p: any, idx: number) => (
-                    <tr key={idx} className="border-b">
-                      <td className="py-2">{p.purchaseDate ? new Date(p.purchaseDate).toLocaleDateString('id-ID') : '-'}</td>
-                      <td className="py-2 font-mono text-xs">{p.invoiceNumber || '-'}</td>
-                      <td className="py-2">{p.purchaseType || '-'}</td>
-                      <td className="py-2">{Number(p.total || 0).toLocaleString('id-ID')}</td>
-                      <td className="py-2">{p.settlement === 'lunas' ? 'Lunas' : 'Belum Lunas'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="space-y-2">
+                {purchaseHistory.map((p: any, idx: number) => (
+                  <div key={idx} className="rounded-md border p-2 text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <span className="font-mono">{p.invoiceNumber || '-'}</span>
+                      <span>{p.purchaseDate ? new Date(p.purchaseDate).toLocaleDateString('id-ID') : '-'}</span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>{p.purchaseType || '-'}</span>
+                      <span>Rp {Number(p.total || 0).toLocaleString('id-ID')}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className={p.settlement === 'lunas' ? 'text-green-600' : 'text-yellow-600'}>
+                        {p.settlement === 'lunas' ? 'Lunas' : 'Belum Lunas'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-          </TabsContent>
-        </Tabs>
-      </Card>
+          </div>
+        )}
+      </div>
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
@@ -338,7 +286,7 @@ export default function SuppliersPage() {
           <DialogHeader>
             <DialogTitle>Hapus Supplier</DialogTitle>
             <DialogDescription>
-              Yakin ingin menghapus supplier <strong>{selectedSupplier?.name}</strong>? Tindakan ini tidak dapat dibatalkan.
+              Yakin ingin menghapus supplier <strong>{rows.find((r) => r._id === selectedRowId)?.name as string}</strong>? Tindakan ini tidak dapat dibatalkan.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

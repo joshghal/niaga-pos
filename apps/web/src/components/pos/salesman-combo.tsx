@@ -16,7 +16,7 @@ export function SalesmanCombo() {
   const fetchSalesmen = useCallback(async (search: string) => {
     try {
       const res = await salesmanService.getSalesman({ search, limit: 20 }, accessToken || '');
-      const opts = res.data.map((s) => ({
+      const opts = (res?.data ?? []).map((s) => ({
         value: s.id,
         label: `${s.code} - ${s.name}`,
         name: s.name,

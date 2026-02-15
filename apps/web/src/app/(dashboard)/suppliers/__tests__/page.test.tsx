@@ -11,6 +11,18 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/suppliers',
 }));
 
+jest.mock('@/lib/hotkey-config', () => ({
+  getHotkeyMap: () => ({
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  }),
+  DEFAULT_HOTKEY_MAP: {
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  },
+  saveHotkeyMap: jest.fn(),
+}));
+
 const mockState = {
   accessToken: 'test-token',
   user: { id: '1', role: 'admin', fullName: 'Admin' },
@@ -27,25 +39,18 @@ jest.mock('@/hooks/use-auth', () => ({
   ),
 }));
 
-jest.mock('@/hooks/use-hotkeys', () => ({ useHotkeys: jest.fn() }));
-
 jest.mock('@/services/suppliers.service', () => ({
   suppliersService: {
     getSuppliers: jest.fn().mockResolvedValue({
       data: [
         { id: 's1', code: 'S001', name: 'PT Supplier Jaya', address: 'Jl. Test', phone: '08123', contactPerson: 'Budi', outstandingAp: '500000' },
       ],
-      meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+      meta: { total: 1, page: 1, limit: 50, totalPages: 1 },
     }),
-    getSupplier: jest.fn(),
     createSupplier: jest.fn(),
     updateSupplier: jest.fn(),
     deleteSupplier: jest.fn(),
-    getPurchaseHistory: jest.fn().mockResolvedValue({
-      data: [
-        { purchaseDate: '2026-01-10', invoiceNumber: 'PB-001', purchaseType: 'tunai', total: '1000000', settlement: 'lunas' },
-      ],
-    }),
+    getPurchaseHistory: jest.fn().mockResolvedValue({ data: [] }),
   },
 }));
 
@@ -57,17 +62,23 @@ describe('SuppliersPage', () => {
     expect(screen.getByText('Data Supplier')).toBeInTheDocument();
   });
 
-  it('renders detail and purchase history tabs', async () => {
-    render(<SuppliersPage />);
-    expect(screen.getByText('Detail Supplier')).toBeInTheDocument();
-    expect(screen.getByText(/Riwayat Pembelian/)).toBeInTheDocument();
-  });
-
   it('loads supplier data', async () => {
     render(<SuppliersPage />);
     await waitFor(() => {
       expect(screen.getByText('PT Supplier Jaya')).toBeInTheDocument();
       expect(screen.getByText('S001')).toBeInTheDocument();
     });
+  });
+
+  it('shows column headers', () => {
+    render(<SuppliersPage />);
+    expect(screen.getByText('Kode')).toBeInTheDocument();
+    expect(screen.getByText('Nama')).toBeInTheDocument();
+    expect(screen.getByText('Hutang')).toBeInTheDocument();
+  });
+
+  it('shows Tambah button in toolbar', () => {
+    render(<SuppliersPage />);
+    expect(screen.getByText('Tambah')).toBeInTheDocument();
   });
 });

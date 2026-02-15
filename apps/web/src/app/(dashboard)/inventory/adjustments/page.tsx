@@ -40,7 +40,7 @@ export default function AdjustmentsPage() {
 
   useHotkeys({
     f2: () => handleAdd(),
-    escape: () => setDialogOpen(false),
+    escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 
   const columns: ColumnDef<Adjustment>[] = [

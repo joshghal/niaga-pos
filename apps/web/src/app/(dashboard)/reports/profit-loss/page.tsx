@@ -21,7 +21,7 @@ export default function ProfitLossReportPage() {
   const columns: ColumnDef<ProfitLossRow>[] = [
     {
       accessorKey: 'category',
-      header: 'Kategori',
+      header: 'Kelompok',
     },
     {
       accessorKey: 'amount',

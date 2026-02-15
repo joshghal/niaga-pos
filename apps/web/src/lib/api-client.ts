@@ -1,7 +1,11 @@
 import type { ApiError } from '@/types';
 import { useAuthStore } from '@/hooks/use-auth';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+// Use the Next.js rewrite proxy (same-origin /api/*) to avoid CORS issues.
+// Falls back to direct API URL only on the server side.
+const API_BASE = typeof window !== 'undefined'
+  ? ''
+  : (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001');
 
 interface RequestOptions {
   token?: string;

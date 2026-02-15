@@ -51,8 +51,9 @@ export default function SalesListPage() {
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
     escape: () => {
-      if (cancelDialogSale) setCancelDialogSale(null);
-      else if (selectedSale) setSelectedSale(null);
+      if (cancelDialogSale) { setCancelDialogSale(null); return; }
+      if (selectedSale) { setSelectedSale(null); return; }
+      return false;
     },
   });
 
@@ -82,7 +83,7 @@ export default function SalesListPage() {
   const fetchCustomers = useCallback(async (searchText: string) => {
     try {
       const res = await customersService.getCustomers({ search: searchText, limit: 20 }, accessToken || '');
-      return res.data.map((c) => ({ value: c.id, label: `${c.code} - ${c.name}` }));
+      return (res?.data ?? []).map((c) => ({ value: c.id, label: `${c.code} - ${c.name}` }));
     } catch {
       return [];
     }

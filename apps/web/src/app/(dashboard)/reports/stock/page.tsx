@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { type ColumnDef } from '@tanstack/react-table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ReportPage } from '@/components/shared/report-page';
@@ -11,12 +10,10 @@ import { reportsService, type StockValuationRow, type AdjustmentReportRow } from
 type TabType = 'valuation' | 'adjustments';
 
 export default function StockReportPage() {
-  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>('valuation');
 
   useHotkeys({
     f7: () => window.print(),
-    escape: () => router.back(),
   });
 
   const valuationColumns: ColumnDef<StockValuationRow>[] = [
@@ -33,19 +30,24 @@ export default function StockReportPage() {
       header: 'Satuan',
     },
     {
-      accessorKey: 'stock',
+      accessorKey: 'stockActual',
       header: 'Stok',
-      cell: ({ row }) => Number(row.original.stock).toLocaleString('id-ID'),
+      cell: ({ row }) => Number(row.original.stockActual).toLocaleString('id-ID'),
     },
     {
       accessorKey: 'avgCost',
       header: 'Biaya Rata-rata',
-      cell: ({ row }) => 'Rp ' + Number(row.original.avgCost).toLocaleString('id-ID'),
+      cell: ({ row }) => {
+        const stock = Number(row.original.stockActual);
+        const value = Number(row.original.stockValue);
+        const avg = stock > 0 ? value / stock : 0;
+        return 'Rp ' + Math.round(avg).toLocaleString('id-ID');
+      },
     },
     {
-      accessorKey: 'totalValue',
+      accessorKey: 'stockValue',
       header: 'Nilai Total',
-      cell: ({ row }) => 'Rp ' + Number(row.original.totalValue).toLocaleString('id-ID'),
+      cell: ({ row }) => 'Rp ' + Number(row.original.stockValue).toLocaleString('id-ID'),
     },
   ];
 
@@ -79,7 +81,7 @@ export default function StockReportPage() {
   ];
 
   const valuationGrandTotal = (data: StockValuationRow[]) => {
-    const total = data.reduce((sum, r) => sum + Number(r.totalValue), 0);
+    const total = data.reduce((sum, r) => sum + Number(r.stockValue), 0);
     return { 'Nilai Total': total };
   };
 

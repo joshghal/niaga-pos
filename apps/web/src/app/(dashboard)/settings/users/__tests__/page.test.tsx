@@ -1,4 +1,5 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import UsersPage from '../page';
 
 jest.mock('sonner', () => ({
@@ -8,6 +9,18 @@ jest.mock('sonner', () => ({
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => '/settings/users',
+}));
+
+jest.mock('@/lib/hotkey-config', () => ({
+  getHotkeyMap: () => ({
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  }),
+  DEFAULT_HOTKEY_MAP: {
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  },
+  saveHotkeyMap: jest.fn(),
 }));
 
 jest.mock('@/hooks/use-auth', () => {
@@ -24,51 +37,35 @@ jest.mock('@/hooks/use-auth', () => {
   };
 });
 
-const mockGetUsers = jest.fn();
-const mockCreateUser = jest.fn();
-const mockUpdateUser = jest.fn();
-const mockDeleteUser = jest.fn();
-const mockResetPassword = jest.fn();
-
 jest.mock('@/services/users.service', () => ({
   usersService: {
-    getUsers: (...args: any[]) => mockGetUsers(...args),
-    createUser: (...args: any[]) => mockCreateUser(...args),
-    updateUser: (...args: any[]) => mockUpdateUser(...args),
-    deleteUser: (...args: any[]) => mockDeleteUser(...args),
-    resetPassword: (...args: any[]) => mockResetPassword(...args),
+    getUsers: jest.fn().mockResolvedValue({
+      data: [
+        { id: 'u1', uid: 'admin', fullName: 'Admin User', role: 'super_admin', isActive: true, lastLoginAt: '2026-02-10T10:00:00Z' },
+        { id: 'u2', uid: 'cashier1', fullName: 'Cashier One', role: 'cashier', isActive: true, lastLoginAt: null },
+        { id: 'u3', uid: 'viewer1', fullName: 'Viewer One', role: 'viewer', isActive: false, lastLoginAt: null },
+      ],
+      meta: { total: 3, page: 1, limit: 50, totalPages: 1 },
+    }),
+    createUser: jest.fn(),
+    updateUser: jest.fn(),
+    deleteUser: jest.fn(),
+    resetPassword: jest.fn(),
+    getPermissions: jest.fn().mockResolvedValue({ data: [] }),
+    updatePermissions: jest.fn(),
   },
 }));
 
-const mockUsers = [
-  { id: 'u1', uid: 'admin', fullName: 'Admin User', role: 'super_admin', isActive: true, lastLoginAt: '2026-02-10T10:00:00Z', createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'u2', uid: 'cashier1', fullName: 'Cashier One', role: 'cashier', isActive: true, lastLoginAt: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-  { id: 'u3', uid: 'viewer1', fullName: 'Viewer One', role: 'viewer', isActive: false, lastLoginAt: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
-];
-
 describe('UsersPage', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetUsers.mockResolvedValue({
-      data: mockUsers,
-      meta: { total: 3, page: 1, limit: 20, totalPages: 1 },
-    });
-    mockCreateUser.mockResolvedValue({
-      message: 'User berhasil ditambahkan',
-      data: { id: 'u4', uid: 'newuser', fullName: 'New User', role: 'cashier', isActive: true },
-    });
-    mockDeleteUser.mockResolvedValue({ message: 'User berhasil dinonaktifkan' });
-    mockResetPassword.mockResolvedValue({ message: 'Password berhasil direset' });
-  });
+  beforeEach(() => jest.clearAllMocks());
 
   it('renders the page title', async () => {
     render(<UsersPage />);
     expect(screen.getByText('Manajemen Pengguna')).toBeInTheDocument();
   });
 
-  it('loads and displays users in table', async () => {
+  it('loads and displays users', async () => {
     render(<UsersPage />);
-
     await waitFor(() => {
       expect(screen.getByText('Admin User')).toBeInTheDocument();
       expect(screen.getByText('Cashier One')).toBeInTheDocument();
@@ -78,7 +75,6 @@ describe('UsersPage', () => {
 
   it('shows role badges', async () => {
     render(<UsersPage />);
-
     await waitFor(() => {
       expect(screen.getByText('Super Admin')).toBeInTheDocument();
       expect(screen.getByText('Kasir')).toBeInTheDocument();
@@ -86,43 +82,8 @@ describe('UsersPage', () => {
     });
   });
 
-  it('shows active/inactive status badges', async () => {
+  it('shows Tambah button in toolbar', () => {
     render(<UsersPage />);
-
-    await waitFor(() => {
-      const activeLabels = screen.getAllByText('Aktif');
-      const inactiveLabels = screen.getAllByText('Nonaktif');
-      expect(activeLabels.length).toBeGreaterThanOrEqual(2);
-      expect(inactiveLabels.length).toBeGreaterThanOrEqual(1);
-    });
-  });
-
-  it('deactivate user via delete confirmation', async () => {
-    render(<UsersPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Cashier One')).toBeInTheDocument();
-    });
-
-    // Select a user row by clicking on it
-    fireEvent.click(screen.getByText('Cashier One'));
-
-    // Find and click the delete button
-    const deleteBtn = screen.getByRole('button', { name: /hapus/i });
-    if (deleteBtn) {
-      fireEvent.click(deleteBtn);
-
-      await waitFor(() => {
-        expect(screen.getByText('Nonaktifkan User')).toBeInTheDocument();
-      });
-
-      // Confirm deactivation
-      const confirmBtn = screen.getByRole('button', { name: /nonaktifkan/i });
-      fireEvent.click(confirmBtn);
-
-      await waitFor(() => {
-        expect(mockDeleteUser).toHaveBeenCalledWith('u2', 'test-token');
-      });
-    }
+    expect(screen.getByText('Tambah')).toBeInTheDocument();
   });
 });

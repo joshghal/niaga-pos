@@ -3,6 +3,7 @@ import type { PaginationQuery, PaginatedResult } from '@kompres/shared';
 
 export interface Category {
   id: number;
+  code: string;
   name: string;
   description?: string;
   parentId?: number | null;
@@ -10,32 +11,45 @@ export interface Category {
   _count?: { products?: number; customers?: number };
 }
 
+function flattenCategories(cats: any[]): Category[] {
+  const result: Category[] = [];
+  for (const cat of cats) {
+    const { children, ...rest } = cat;
+    result.push(rest);
+    if (children && children.length > 0) {
+      result.push(...flattenCategories(children));
+    }
+  }
+  return result;
+}
+
 export const categoriesService = {
   async getCategories(params?: PaginationQuery, token?: string): Promise<PaginatedResult<Category>> {
-    const qs = new URLSearchParams();
-    if (params?.page) qs.set('page', String(params.page));
-    if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.search) qs.set('search', params.search);
-    const res = await apiClient.get<{ message: string; data: Category[]; meta: PaginatedResult<Category>['meta'] }>(
-      `/categories?${qs.toString()}`,
+    const res = await apiClient.get<{ message: string; data: any[] }>(
+      '/categories',
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    let items = flattenCategories(res.data);
+    if (params?.search) {
+      const q = params.search.toLowerCase();
+      items = items.filter((c) => c.name.toLowerCase().includes(q));
+    }
+    return { data: items, meta: { total: items.length, totalPages: 1, page: 1, limit: items.length } };
   },
 
   async getCategory(id: number, token?: string): Promise<Category> {
     const res = await apiClient.get<{ message: string; data: Category }>(`/categories/${id}`, { token });
-    return res.data;
+    return res?.data;
   },
 
-  async createCategory(data: { name: string; description?: string }, token?: string): Promise<Category> {
+  async createCategory(data: { code: string; name: string; description?: string; parentId?: number | null }, token?: string): Promise<Category> {
     const res = await apiClient.post<{ message: string; data: Category }>('/categories', data, { token });
-    return res.data;
+    return res?.data;
   },
 
-  async updateCategory(id: number, data: { name: string; description?: string }, token?: string): Promise<Category> {
+  async updateCategory(id: number, data: { code: string; name: string; description?: string; parentId?: number | null }, token?: string): Promise<Category> {
     const res = await apiClient.put<{ message: string; data: Category }>(`/categories/${id}`, data, { token });
-    return res.data;
+    return res?.data;
   },
 
   async deleteCategory(id: number, token?: string): Promise<void> {

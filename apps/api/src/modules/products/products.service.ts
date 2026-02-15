@@ -60,7 +60,7 @@ export class ProductsService {
     }
 
     // Build orderBy
-    const sortBy = query.sortBy ?? 'name';
+    const sortBy = query.sortBy ?? 'createdAt';
     const sortOrder = query.sortOrder ?? 'asc';
     const orderBy: Prisma.ProductOrderByWithRelationInput = {
       [sortBy]: sortOrder,
@@ -74,6 +74,7 @@ export class ProductsService {
         take: limit,
         include: {
           category: { select: { id: true, code: true, name: true } },
+          defaultSupplier: { select: { id: true, code: true, name: true } },
           prices: {
             orderBy: { priceLevel: 'asc' },
           },
@@ -291,19 +292,63 @@ export class ProductsService {
   // ====================================================================
 
   /**
-   * Auto-generate a product code if not provided.
+   * Auto-generate a product code based on category code + incremental number.
+   * Example: category code "0002", next product = "00020001", then "00020002", etc.
+   * Falls back to "PRD-XXXXXX" if no categoryId provided.
    */
-  private async generateProductCode(): Promise<string> {
-    const count = await this.prisma.product.count();
-    const seq = String(count + 1).padStart(6, '0');
-    return `PRD-${seq}`;
+  async generateProductCode(categoryId?: number): Promise<string> {
+    if (categoryId === undefined) {
+      const count = await this.prisma.product.count();
+      const seq = String(count + 1).padStart(6, '0');
+      return `PRD-${seq}`;
+    }
+
+    const category = await this.prisma.category.findUnique({
+      where: { id: categoryId },
+      select: { code: true },
+    });
+
+    if (!category) {
+      throw new BadRequestException(
+        `Kategori dengan ID ${categoryId} tidak ditemukan`,
+      );
+    }
+
+    const prefix = category.code;
+
+    // Find the highest existing product code with this category prefix
+    const lastProduct = await this.prisma.product.findFirst({
+      where: {
+        code: { startsWith: prefix },
+      },
+      orderBy: { code: 'desc' },
+      select: { code: true },
+    });
+
+    let nextSeq = 1;
+    if (lastProduct) {
+      const suffix = lastProduct.code.substring(prefix.length);
+      const parsed = parseInt(suffix, 10);
+      if (!isNaN(parsed)) {
+        nextSeq = parsed + 1;
+      }
+    }
+
+    return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+  }
+
+  async getDistinctUnits(): Promise<string[]> {
+    const results = await this.prisma.product.findMany({
+      select: { unit: true },
+      distinct: ['unit'],
+      orderBy: { unit: 'asc' },
+    });
+    return results.map((r) => r.unit);
   }
 
   async create(dto: CreateProductDto) {
-    // Auto-generate code if not provided
-    if (!dto.code) {
-      dto.code = await this.generateProductCode();
-    }
+    // Always auto-generate code from category — never user-supplied
+    dto.code = await this.generateProductCode(dto.categoryId);
 
     // Check for duplicate code
     const existing = await this.prisma.product.findUnique({
@@ -338,6 +383,19 @@ export class ProductsService {
       if (!category) {
         throw new BadRequestException(
           `Kategori dengan ID ${dto.categoryId} tidak ditemukan`,
+        );
+      }
+    }
+
+    // Validate parentProductCode exists
+    if (dto.parentProductCode) {
+      const parent = await this.prisma.product.findUnique({
+        where: { code: dto.parentProductCode },
+        select: { code: true },
+      });
+      if (!parent) {
+        throw new BadRequestException(
+          `Kode Kemasan "${dto.parentProductCode}" tidak terdaftar`,
         );
       }
     }
@@ -413,18 +471,10 @@ export class ProductsService {
       throw new NotFoundException(`Barang dengan ID ${id} tidak ditemukan`);
     }
 
-    // Check for duplicate code if changing
-    if (dto.code && dto.code !== existing.code) {
-      const codeExists = await this.prisma.product.findUnique({
-        where: { code: dto.code },
-      });
-
-      if (codeExists) {
-        throw new ConflictException(
-          `Kode barang "${dto.code}" sudah digunakan`,
-        );
-      }
-    }
+    // Code is auto-generated, stockActual/costPrice are system-managed — strip from update DTO
+    delete dto.code;
+    delete dto.stockActual;
+    delete dto.costPrice;
 
     // Check for duplicate barcode if changing
     if (dto.barcode && dto.barcode !== existing.barcode) {
@@ -455,6 +505,19 @@ export class ProductsService {
       }
     }
 
+    // Validate parentProductCode exists if changing
+    if (dto.parentProductCode) {
+      const parent = await this.prisma.product.findUnique({
+        where: { code: dto.parentProductCode },
+        select: { code: true },
+      });
+      if (!parent) {
+        throw new BadRequestException(
+          `Kode Kemasan "${dto.parentProductCode}" tidak terdaftar`,
+        );
+      }
+    }
+
     const { prices, ...productData } = dto;
 
     return this.prisma.$transaction(async (tx) => {
@@ -462,7 +525,6 @@ export class ProductsService {
       await tx.product.update({
         where: { id },
         data: {
-          ...(productData.code !== undefined && { code: productData.code }),
           ...(productData.name !== undefined && { name: productData.name }),
           ...(productData.unit !== undefined && { unit: productData.unit }),
           ...(productData.barcode !== undefined && { barcode: productData.barcode }),
@@ -470,9 +532,7 @@ export class ProductsService {
           ...(productData.categoryId !== undefined && { categoryId: productData.categoryId }),
           ...(productData.productGroup !== undefined && { productGroup: productData.productGroup }),
           ...(productData.purchasePrice !== undefined && { purchasePrice: productData.purchasePrice }),
-          ...(productData.costPrice !== undefined && { costPrice: productData.costPrice }),
           ...(productData.margin !== undefined && { margin: productData.margin }),
-          ...(productData.stockActual !== undefined && { stockActual: productData.stockActual }),
           ...(productData.minSellQty !== undefined && { minSellQty: productData.minSellQty }),
           ...(productData.minStock !== undefined && { minStock: productData.minStock }),
           ...(productData.maxStock !== undefined && { maxStock: productData.maxStock }),
@@ -541,6 +601,18 @@ export class ProductsService {
     if (!product.isActive) {
       throw new BadRequestException(
         `Barang "${product.code}" sudah dinonaktifkan sebelumnya`,
+      );
+    }
+
+    // Check for existing transactions
+    const [saleCount, purchaseCount] = await Promise.all([
+      this.prisma.saleDetail.count({ where: { productId: id } }),
+      this.prisma.purchaseDetail.count({ where: { productId: id } }),
+    ]);
+
+    if (saleCount > 0 || purchaseCount > 0) {
+      throw new BadRequestException(
+        `Barang "${product.code}" tidak bisa dihapus karena sudah ada transaksi (${saleCount} penjualan, ${purchaseCount} pembelian)`,
       );
     }
 

@@ -21,7 +21,7 @@ export function LockScreen({ uid, onUnlock, error }: LockScreenProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-background">
       <div className="w-full max-w-sm space-y-4 rounded-lg border bg-card p-6 shadow-lg">
         <div className="flex flex-col items-center gap-2">
           <Lock className="h-8 w-8 text-muted-foreground" />

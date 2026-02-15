@@ -11,6 +11,18 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/salesman',
 }));
 
+jest.mock('@/lib/hotkey-config', () => ({
+  getHotkeyMap: () => ({
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  }),
+  DEFAULT_HOTKEY_MAP: {
+    add: 'F2', edit: 'F3', save: 'F4', delete: 'F5',
+    cancel: 'F6', print: 'F7', export: 'F8', close: 'Escape',
+  },
+  saveHotkeyMap: jest.fn(),
+}));
+
 const mockState = {
   accessToken: 'test-token',
   user: { id: '1', role: 'admin', fullName: 'Admin' },
@@ -27,8 +39,6 @@ jest.mock('@/hooks/use-auth', () => ({
   ),
 }));
 
-jest.mock('@/hooks/use-hotkeys', () => ({ useHotkeys: jest.fn() }));
-
 jest.mock('@/services/salesman.service', () => ({
   salesmanService: {
     getSalesman: jest.fn().mockResolvedValue({
@@ -36,9 +46,8 @@ jest.mock('@/services/salesman.service', () => ({
         { id: 'sm1', code: '0001', name: 'John Doe', address: 'Jl. Test', phone: '08123', commissionRate: '2.5', isActive: true },
         { id: 'sm0', code: '0000', name: 'UMUM', address: '', phone: '', commissionRate: '0', isActive: true },
       ],
-      meta: { total: 2, page: 1, limit: 20, totalPages: 1 },
+      meta: { total: 2, page: 1, limit: 50, totalPages: 1 },
     }),
-    getSalesmanById: jest.fn(),
     createSalesman: jest.fn(),
     updateSalesman: jest.fn(),
     deleteSalesman: jest.fn(),
@@ -68,8 +77,15 @@ describe('SalesmanPage', () => {
     });
   });
 
-  it('shows commission rate column', async () => {
+  it('shows column headers', () => {
     render(<SalesmanPage />);
-    expect(screen.getByText('Komisi (%)')).toBeInTheDocument();
+    expect(screen.getByText('Kode')).toBeInTheDocument();
+    expect(screen.getByText('Nama')).toBeInTheDocument();
+    expect(screen.getByText('Komisi%')).toBeInTheDocument();
+  });
+
+  it('shows Tambah button in toolbar', () => {
+    render(<SalesmanPage />);
+    expect(screen.getByText('Tambah')).toBeInTheDocument();
   });
 });

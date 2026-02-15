@@ -50,13 +50,13 @@ export const inventoryService = {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     const res = await apiClient.get<{ data: StockAdjustment[]; meta: PaginatedResult<StockAdjustment>['meta'] }>(
       `/inventory/adjustments?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createAdjustment(
@@ -64,7 +64,7 @@ export const inventoryService = {
     token?: string,
   ): Promise<StockAdjustment> {
     const res = await apiClient.post<{ message: string; data: StockAdjustment }>('/inventory/adjustments', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   // Transfers
@@ -72,13 +72,13 @@ export const inventoryService = {
     const qs = new URLSearchParams();
     if (params?.page) qs.set('page', String(params.page));
     if (params?.limit) qs.set('limit', String(params.limit));
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     const res = await apiClient.get<{ data: StockTransfer[]; meta: PaginatedResult<StockTransfer>['meta'] }>(
       `/inventory/transfers?${qs.toString()}`,
       { token },
     );
-    return { data: res.data, meta: res.meta };
+    return { data: res?.data ?? [], meta: res?.meta ?? { total: 0, page: 1, limit: 10, totalPages: 0 } };
   },
 
   async createTransfer(
@@ -92,18 +92,18 @@ export const inventoryService = {
     token?: string,
   ): Promise<StockTransfer> {
     const res = await apiClient.post<{ message: string; data: StockTransfer }>('/inventory/transfers', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   // Transfer Types
   async getTransferTypes(token?: string): Promise<TransferType[]> {
-    const res = await apiClient.get<{ data: TransferType[] }>('/inventory/transfer-types', { token });
-    return res.data;
+    const res = await apiClient.get<TransferType[]>('/inventory/transfer-types', { token });
+    return Array.isArray(res) ? res : (res as any)?.data ?? [];
   },
 
   async createTransferType(data: { name: string }, token?: string): Promise<TransferType> {
     const res = await apiClient.post<{ message: string; data: TransferType }>('/inventory/transfer-types', data, { token });
-    return res.data;
+    return res?.data;
   },
 
   // Stock Opname
@@ -117,9 +117,9 @@ export const inventoryService = {
   // Mutations
   async getMutations(params?: { from?: string; to?: string }, token?: string): Promise<StockMutation[]> {
     const qs = new URLSearchParams();
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
+    if (params?.from) qs.set('dateFrom', params.from);
+    if (params?.to) qs.set('dateTo', params.to);
     const res = await apiClient.get<{ data: StockMutation[] }>(`/inventory/mutations?${qs.toString()}`, { token });
-    return res.data;
+    return res?.data;
   },
 };

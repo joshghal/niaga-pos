@@ -58,6 +58,25 @@ export class ProductsController {
   }
 
   // ------------------------------------------------------------------
+  // GET /api/products/next-code?categoryId=X — preview auto-generated code
+  // ------------------------------------------------------------------
+  @Get('units')
+  async getDistinctUnits() {
+    const units = await this.productsService.getDistinctUnits();
+    return { data: units };
+  }
+
+  @Get('next-code')
+  async getNextCode(@Query('categoryId') categoryId?: string) {
+    const catId = categoryId ? parseInt(categoryId, 10) : undefined;
+    if (categoryId && isNaN(catId!)) {
+      throw new BadRequestException('categoryId harus berupa angka');
+    }
+    const code = await this.productsService.generateProductCode(catId);
+    return { data: code };
+  }
+
+  // ------------------------------------------------------------------
   // GET /api/products/lookup?barcode=X — barcode scan lookup
   // ------------------------------------------------------------------
   @Get('lookup')
