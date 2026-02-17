@@ -60,7 +60,7 @@ export const inventoryService = {
   },
 
   async createAdjustment(
-    data: { adjustmentDate: string; productId: string; quantity: number; reason: string },
+    data: { productId: string; quantity: number; reason: string },
     token?: string,
   ): Promise<StockAdjustment> {
     const res = await apiClient.post<{ message: string; data: StockAdjustment }>('/inventory/adjustments', data, { token });
@@ -83,7 +83,6 @@ export const inventoryService = {
 
   async createTransfer(
     data: {
-      transferDate: string;
       transferType: string;
       customerId: string;
       items: Array<{ productId: string; quantity: number; sellPrice: number }>;
@@ -108,7 +107,7 @@ export const inventoryService = {
 
   // Stock Opname
   async submitStockOpname(
-    data: { items: { productId: string; physicalCount: number }[]; opnameDate: string },
+    data: { items: { productId: string; physicalCount: number }[] },
     token?: string,
   ): Promise<{ message: string }> {
     return apiClient.post<{ message: string }>('/inventory/stock-opname', data, { token });

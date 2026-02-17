@@ -5,10 +5,13 @@ import { type ColumnDef } from '@tanstack/react-table';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { Input } from '@/components/ui/input';
 import { DataTable } from '@/components/shared/data-table';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { inventoryService } from '@/services/inventory.service';
 import { productsService } from '@/services/products.service';
 
@@ -26,6 +29,7 @@ export default function StockOpnamePage() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const [items, setItems] = useState<OpnameItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const fetchProducts = useCallback(
     async (search: string) => {
@@ -68,6 +72,11 @@ export default function StockOpnamePage() {
     [accessToken, items],
   );
 
+  useRefreshOnFocus(() => {
+    // Refresh is not applicable for stock opname as it's a form-based page
+    // Users manually add items, so we don't want to clear their work
+  });
+
   const updatePhysicalCount = (index: number, count: number) => {
     setItems((prev) =>
       prev.map((item, i) =>
@@ -85,6 +94,7 @@ export default function StockOpnamePage() {
   const handleSubmit = async () => {
     if (!accessToken || items.length === 0) return;
     setLoading(true);
+    setSaving(true);
     try {
       await inventoryService.submitStockOpname(
         {
@@ -92,7 +102,6 @@ export default function StockOpnamePage() {
             productId: i.productId,
             physicalCount: i.physicalCount,
           })),
-          opnameDate: new Date().toISOString().slice(0, 10),
         },
         accessToken,
       );
@@ -102,6 +111,7 @@ export default function StockOpnamePage() {
       toast.error('Gagal memproses stock opname');
     } finally {
       setLoading(false);
+      setSaving(false);
     }
   };
 
@@ -156,7 +166,8 @@ export default function StockOpnamePage() {
   ];
 
   return (
-    <div className="flex h-full flex-col gap-3 p-6">
+    <div className="relative flex h-full flex-col gap-3 p-6">
+      {saving && <SavingOverlay message="Menyimpan stock opname..." />}
       <h1 className="text-xl font-bold">Stock Opname</h1>
 
       <div className="flex items-end gap-3 rounded-md border bg-muted/30 px-3 py-2">

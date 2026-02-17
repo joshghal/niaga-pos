@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { salesService, type Sale } from '@/services/sales.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { customersService } from '@/services/customers.service';
 import { authService } from '@/services/auth.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
@@ -21,6 +22,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 export default function SalesListPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -79,6 +81,8 @@ export default function SalesListPage() {
   useEffect(() => {
     if (accessToken) loadSales();
   }, [accessToken]);
+
+  useRefreshOnFocus(loadSales);
 
   const fetchCustomers = useCallback(async (searchText: string) => {
     try {
@@ -143,7 +147,8 @@ export default function SalesListPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="relative flex h-full flex-col gap-4 p-4">
+      {saving && <SavingOverlay message="Menyimpan penjualan..." />}
       <h1 className="text-xl font-bold">Daftar Penjualan</h1>
 
       {/* Filter bar */}

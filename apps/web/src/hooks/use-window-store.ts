@@ -1,8 +1,19 @@
 'use client';
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage } from 'zustand/middleware';
 import { toast } from 'sonner';
+
+/** Debounced localStorage — avoids synchronous JSON.stringify + setItem on every store update */
+let _persistTimer: ReturnType<typeof setTimeout>;
+const debouncedStorage = createJSONStorage(() => ({
+  getItem: (name: string) => localStorage.getItem(name),
+  setItem: (name: string, value: string) => {
+    clearTimeout(_persistTimer);
+    _persistTimer = setTimeout(() => localStorage.setItem(name, value), 1000);
+  },
+  removeItem: (name: string) => localStorage.removeItem(name),
+}));
 
 export interface WindowDef {
   id: string;
@@ -233,6 +244,7 @@ export const useWindowStore = create<WindowState & WindowActions>()(
     }),
     {
       name: 'window-store',
+      storage: debouncedStorage,
       partialize: (state) => ({
         windows: state.windows,
         activeWindowId: state.activeWindowId,

@@ -7,6 +7,7 @@ import { settingsService, type AppSetting, type SettingsByCategory } from '@/ser
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 export default function SettingsPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -61,7 +62,8 @@ export default function SettingsPage() {
   const categories = Object.keys(settings);
 
   return (
-    <div className="flex h-full flex-col gap-4">
+    <div className="relative flex h-full flex-col gap-4">
+      {saving && <SavingOverlay message="Menyimpan pengaturan..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">Pengaturan</h1>
         <Button onClick={handleSave} disabled={saving} aria-label="Simpan">

@@ -5,6 +5,8 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -12,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 import { customersService } from '@/services/customers.service';
 
@@ -31,6 +34,7 @@ export default function CustomerDepositsPage() {
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [saving, setSaving] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -97,6 +101,10 @@ export default function CustomerDepositsPage() {
     }
   }, [selectedCustomerId, accessToken]);
 
+  useRefreshOnFocus(() => {
+    if (selectedCustomerId) loadData(selectedCustomerId);
+  });
+
   const fetchCustomers = async (search: string) => {
     if (!accessToken) return [];
     try {
@@ -124,9 +132,9 @@ export default function CustomerDepositsPage() {
     e.preventDefault();
     if (!accessToken || !selectedCustomerId) return;
 
+    setSaving(true);
     try {
       await financeService.createCustomerDeposit({
-        depositDate: new Date().toISOString().slice(0, 10),
         customerId: selectedCustomerId,
         creditAmount: Number(formData.creditAmount) || 0,
         debitAmount: Number(formData.debitAmount) || 0,
@@ -139,11 +147,14 @@ export default function CustomerDepositsPage() {
     } catch (error) {
       toast.error('Gagal menyimpan deposit pelanggan');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan deposit..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Deposit Pelanggan / Customer Deposits</h1>
       </div>

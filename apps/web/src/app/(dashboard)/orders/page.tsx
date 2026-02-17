@@ -6,6 +6,8 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Calculator, Save, PackageCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { reorderService } from '@/services/reorder.service';
 import { suppliersService } from '@/services/suppliers.service';
 import { purchaseOrdersService, PurchaseOrder } from '@/services/purchase-orders.service';
@@ -45,6 +48,7 @@ export default function OrdersPage() {
   const router = useRouter();
   const accessToken = useAuthStore((state) => state.accessToken);
   const [activeTab, setActiveTab] = useState('suggestions');
+  const [saving, setSaving] = useState(false);
 
   // Suggestions tab state
   const [suggestions, setSuggestions] = useState<ReorderSuggestion[]>([]);
@@ -52,21 +56,21 @@ export default function OrdersPage() {
   const [supplierId, setSupplierId] = useState<string>('');
   const [calculationMethod, setCalculationMethod] = useState<CalculationMethod>('stockMax');
   const [startDate, setStartDate] = useState(() => {
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    return firstDay.toISOString().slice(0, 10);
+    const today = getServerToday();
+    const firstDay = today.slice(0, 8) + '01';
+    return firstDay;
   });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(() => getServerToday());
 
   // History tab state
   const [history, setHistory] = useState<OrderHistory[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyStartDate, setHistoryStartDate] = useState(() => {
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    return firstDay.toISOString().slice(0, 10);
+    const today = getServerToday();
+    const firstDay = today.slice(0, 8) + '01';
+    return firstDay;
   });
-  const [historyEndDate, setHistoryEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [historyEndDate, setHistoryEndDate] = useState(() => getServerToday());
 
   // Purchase Orders tab state
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
@@ -312,6 +316,7 @@ export default function OrdersPage() {
       return;
     }
 
+    setSaving(true);
     try {
       await reorderService.saveReorder({
         items: itemsToOrder.map((item) => ({
@@ -327,6 +332,8 @@ export default function OrdersPage() {
     } catch (error) {
       toast.error('Gagal menyimpan pesanan');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -357,8 +364,19 @@ export default function OrdersPage() {
     }
   }, [activeTab, accessToken, poPagination.page]);
 
+  useRefreshOnFocus(() => {
+    if (activeTab === 'suggestions') {
+      if (suggestions.length > 0) handleShowSuggestions();
+    } else if (activeTab === 'history') {
+      loadHistory();
+    } else if (activeTab === 'purchase-orders') {
+      loadPurchaseOrders();
+    }
+  });
+
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan pesanan..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Pemesanan / Purchase Orders</h1>
       </div>

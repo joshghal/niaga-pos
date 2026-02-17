@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { customersService, Customer, CustomerTransaction } from '@/services/customers.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { categoriesService, Category } from '@/services/categories.service';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
@@ -12,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PanelRightOpen, PanelRightClose, Search } from 'lucide-react';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 // ── Column definitions ────────────────────────────────────────────────────────
 const COLUMNS: ColDef[] = [
@@ -69,6 +71,7 @@ export default function CustomersPage() {
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
 
@@ -131,6 +134,8 @@ export default function CustomersPage() {
     loadCustomers(1);
     loadCategories();
   }, [loadCustomers, loadCategories]);
+
+  useRefreshOnFocus(() => loadCustomers(1));
 
   const loadMore = useCallback(() => {
     if (!loadingMore && hasMore) {
@@ -200,6 +205,7 @@ export default function CustomersPage() {
   const handleCancel = useCallback(() => {
     if (editingRowId === '__new__') {
       setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+      setSelectedRowId(null);
     }
     setEditingRowId(null);
     setEditBuffer(null);
@@ -228,7 +234,7 @@ export default function CustomersPage() {
     if (Number(categoryId) > 0) dto.categoryId = Number(categoryId);
 
     try {
-      setLoading(true);
+      setSaving(true);
       if (editingRowId === '__new__') {
         await customersService.createCustomer(dto, accessToken || undefined);
         toast.success('Pelanggan berhasil ditambahkan');
@@ -243,7 +249,7 @@ export default function CustomersPage() {
     } catch (error: any) {
       toast.error('Gagal menyimpan pelanggan: ' + error.message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }, [editBuffer, editingRowId, accessToken, loadCustomers]);
 
@@ -338,7 +344,8 @@ export default function CustomersPage() {
   const selectedName = rows.find((r) => r._id === selectedRowId)?.name ?? '';
 
   return (
-    <div className="flex h-full flex-col gap-1.5 p-3">
+    <div className="relative flex h-full flex-col gap-1.5 p-3">
+      {saving && <SavingOverlay message="Menyimpan data pelanggan..." />}
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}

@@ -278,7 +278,7 @@ export class PurchasesService {
     dto: CreatePurchaseDto,
     operator: string,
   ) {
-    const purchaseDate = new Date(dto.purchaseDate);
+    const purchaseDate = new Date();
 
     // P1-19: Date backdating validation
     const maxBackdateDays = Number(await this.settingsService.getValue('max_backdate_days', '3650'));
@@ -582,10 +582,22 @@ export class PurchasesService {
       }
 
       // B6: Packaging margin cascade — walk UP parentProductCode chain
-      // VB6: each parent level gets costPrice = child / packQty, margin = child margin × 1.5
+      // VB6: purchasing DUS (child) auto-updates PCS (parent) prices
+      // parent purchasePrice = child purchasePrice / packQty
+      // parent sellPrice = child sellPrice / packQty
       let cascadeProductId = detail.productId;
       let cascadeCostPrice = newCostPrice;
       let cascadeMargin = margin;
+      let cascadePurchasePrice = new Decimal(detail.purchasePrice);
+
+      // Get current product's sell price for cascade
+      const cascadeSellPriceRec = await tx.productPrice.findFirst({
+        where: { productId: detail.productId, priceLevel: 1 },
+        select: { sellPrice: true },
+      });
+      let cascadeSellPrice = cascadeSellPriceRec
+        ? new Decimal(cascadeSellPriceRec.sellPrice.toString())
+        : new Decimal(0);
 
       // eslint-disable-next-line no-constant-condition
       while (true) {
@@ -601,34 +613,42 @@ export class PurchasesService {
         });
         if (!parentProduct2) break;
 
-        const parentCostPrice = cascadeCostPrice.div(
-          new Decimal(cascadeProduct.packQuantity?.toString() ?? '1'),
-        ).toDecimalPlaces(2);
+        const packQty = new Decimal(cascadeProduct.packQuantity?.toString() ?? '1');
+        const parentCostPrice = cascadeCostPrice.div(packQty).toDecimalPlaces(2);
+        const parentPurchasePrice = cascadePurchasePrice.div(packQty).toDecimalPlaces(2);
+        const parentSellPrice = cascadeSellPrice.gt(0)
+          ? cascadeSellPrice.div(packQty).toDecimalPlaces(0)
+          : new Decimal(0);
+
         // PUR-29: Preserve existing non-zero margin (VB6: don't overwrite manual margin)
         const existingMargin = new Decimal(parentProduct2.margin?.toString() ?? '0');
-        const parentMargin = existingMargin.gt(0)
-          ? existingMargin
-          : cascadeMargin.mul(1.5).toDecimalPlaces(2);
+        const parentMargin = parentSellPrice.gt(0) && parentCostPrice.gt(0)
+          ? parentSellPrice.div(parentCostPrice).minus(1).mul(100).toDecimalPlaces(2)
+          : existingMargin.gt(0)
+            ? existingMargin
+            : cascadeMargin.mul(1.5).toDecimalPlaces(2);
 
         await tx.product.update({
           where: { id: parentProduct2.id },
           data: {
             costPrice: parentCostPrice.toNumber(),
+            purchasePrice: parentPurchasePrice.toNumber(),
             margin: parentMargin.toNumber(),
           },
         });
 
-        // Only update parent sellPrice (priceLevel1) if currently 0
-        const parentPrice1 = await tx.productPrice.findFirst({
-          where: { productId: parentProduct2.id, priceLevel: 1 },
-        });
-        if (parentPrice1 && Number(parentPrice1.sellPrice) === 0) {
-          const newSellPrice = parentCostPrice.mul(
-            new Decimal(1).plus(parentMargin.div(100)),
-          ).toDecimalPlaces(0);
-          await tx.productPrice.update({
-            where: { id: parentPrice1.id },
-            data: { sellPrice: newSellPrice.toNumber() },
+        // Upsert parent sellPrice (priceLevel 1)
+        if (parentSellPrice.gt(0)) {
+          await tx.productPrice.upsert({
+            where: {
+              productId_priceLevel: { productId: parentProduct2.id, priceLevel: 1 },
+            },
+            update: { sellPrice: parentSellPrice.toNumber() },
+            create: {
+              productId: parentProduct2.id,
+              priceLevel: 1,
+              sellPrice: parentSellPrice.toNumber(),
+            },
           });
         }
 
@@ -636,10 +656,12 @@ export class PurchasesService {
         cascadeProductId = parentProduct2.id;
         cascadeCostPrice = parentCostPrice;
         cascadeMargin = parentMargin;
+        cascadePurchasePrice = parentPurchasePrice;
+        cascadeSellPrice = parentSellPrice;
       }
 
       // DEV-PUR-06: Auto packaging conversion after purchase
-      // If purchased product has children, recalculate child stock from FIFO
+      // If purchased product has children (by code), recalculate child stock
       try {
         const parentProduct = await tx.product.findUnique({
           where: { id: detail.productId },
@@ -653,7 +675,6 @@ export class PurchasesService {
           });
 
           for (const child of children) {
-            // Recalculate child stock from FIFO sums (packaging batches)
             const childStockSum = await tx.purchaseDetail.aggregate({
               where: { productId: child.id, remaining: { gt: 0 } },
               _sum: { remaining: true },

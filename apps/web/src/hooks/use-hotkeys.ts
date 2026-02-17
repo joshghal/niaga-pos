@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useRef } from 'react';
+import { useWindowActive } from '@/components/window-manager/window-context';
 
 type HotkeyHandler = () => unknown;
 type HotkeyMap = Record<string, HotkeyHandler>;
@@ -21,7 +22,15 @@ export function useHotkeys(hotkeys: HotkeyMap) {
   const hotkeyRef = useRef(hotkeys);
   hotkeyRef.current = hotkeys;
 
+  // Window-awareness: only process hotkeys for the active window
+  const isWindowActive = useWindowActive();
+  const isWindowActiveRef = useRef(isWindowActive);
+  isWindowActiveRef.current = isWindowActive;
+
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    // Skip hotkeys for inactive windows — prevents cross-window interference
+    if (!isWindowActiveRef.current) return;
+
     const target = e.target as HTMLElement;
     const tag = target.tagName;
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;

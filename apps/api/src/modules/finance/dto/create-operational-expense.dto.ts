@@ -1,9 +1,6 @@
-import { IsBoolean, IsDateString, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateOperationalExpenseDto {
-  @IsDateString({}, { message: 'Tanggal biaya tidak valid' })
-  expenseDate!: string;
-
   @IsString({ message: 'Deskripsi tidak boleh kosong' })
   description!: string;
 

@@ -128,6 +128,20 @@ export class AuthController {
   }
 
   // ------------------------------------------------------------------
+  // GET /api/auth/time  (public — returns server timestamp)
+  // ------------------------------------------------------------------
+  @Public()
+  @Get('time')
+  getServerTime() {
+    const now = new Date();
+    return {
+      iso: now.toISOString(),
+      date: now.toISOString().slice(0, 10),
+      timestamp: now.getTime(),
+    };
+  }
+
+  // ------------------------------------------------------------------
   // GET /api/auth/permissions
   // ------------------------------------------------------------------
   @Get('permissions')

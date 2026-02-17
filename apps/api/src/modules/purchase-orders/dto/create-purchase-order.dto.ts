@@ -1,7 +1,6 @@
 import {
   IsString,
   IsOptional,
-  IsDateString,
   IsUUID,
   IsArray,
   ValidateNested,
@@ -22,9 +21,6 @@ export class PurchaseOrderItemDto {
 }
 
 export class CreatePurchaseOrderDto {
-  @IsDateString({}, { message: 'orderDate harus berupa tanggal valid' })
-  orderDate!: string;
-
   @IsUUID('4', { message: 'supplierId harus UUID valid' })
   supplierId!: string;
 

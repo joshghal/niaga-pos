@@ -2,8 +2,8 @@
 
 import { useEffect, useCallback, useMemo } from 'react';
 import { Plus, Pencil, Save, Trash2, X, Printer, FileSpreadsheet } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 import { getHotkeyMap } from '@/lib/hotkey-config';
 import { useWindowActive } from '@/components/window-manager/window-context';
 
@@ -22,6 +22,40 @@ interface CRUDToolbarProps {
   canEdit?: boolean;
   canDelete?: boolean;
   extraButtons?: React.ReactNode;
+}
+
+export function ToolbarButton({
+  icon: Icon,
+  label,
+  hotkey,
+  onClick,
+  disabled,
+  active,
+  destructive,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  hotkey: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  destructive?: boolean;
+}) {
+  return (
+    <button
+      className={cn(
+        'flex flex-col items-center gap-0.5 rounded px-2.5 py-1 text-[10px] transition-colors',
+        'hover:bg-accent disabled:opacity-40 disabled:pointer-events-none',
+        active && 'bg-primary/10 text-primary',
+        destructive && !disabled && 'text-destructive',
+      )}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <Icon className="h-4 w-4" />
+      <span>{label} <kbd className="opacity-50">{hotkey}</kbd></span>
+    </button>
+  );
 }
 
 export function CRUDToolbar({
@@ -71,7 +105,7 @@ export function CRUDToolbar({
         onCancel();
       }
     },
-    [mode, isEditing, loading, onAdd, onEdit, onSave, onDelete, onCancel, onPrint, onExport, canEdit, canDelete, hk],
+    [mode, isEditing, loading, onAdd, onEdit, onSave, onDelete, onCancel, onPrint, onExport, canEdit, canDelete, hk, isWindowActive],
   );
 
   useEffect(() => {
@@ -80,108 +114,38 @@ export function CRUDToolbar({
   }, [handleKeyDown]);
 
   return (
-    <div className="flex items-center gap-1 rounded-md border bg-muted/30 px-2 py-1.5">
+    <div className="flex items-center gap-0.5 -mx-3 -mt-3 border-b bg-muted/40 px-3 py-1.5">
       {onAdd && (
-        <Button
-          variant={isEditing ? 'ghost' : 'outline'}
-          size="sm"
-          onClick={onAdd}
-          disabled={isEditing || loading}
-          className="gap-1.5 text-xs"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Tambah
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.add}</kbd>
-        </Button>
+        <ToolbarButton icon={Plus} label="Tambah" hotkey={hk.add} onClick={onAdd} disabled={isEditing || loading} />
       )}
       {onEdit && (
-        <Button
-          variant={isEditing ? 'ghost' : 'outline'}
-          size="sm"
-          onClick={onEdit}
-          disabled={isEditing || !canEdit || loading}
-          className="gap-1.5 text-xs"
-        >
-          <Pencil className="h-3.5 w-3.5" />
-          Ubah
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.edit}</kbd>
-        </Button>
+        <ToolbarButton icon={Pencil} label="Ubah" hotkey={hk.edit} onClick={onEdit} disabled={isEditing || !canEdit || loading} />
       )}
 
-      <Separator orientation="vertical" className="mx-1 h-6" />
+      <Separator orientation="vertical" className="mx-1 h-8" />
 
       {onSave && (
-        <Button
-          variant={isEditing ? 'default' : 'ghost'}
-          size="sm"
-          onClick={onSave}
-          disabled={!isEditing || loading}
-          className="gap-1.5 text-xs"
-        >
-          <Save className="h-3.5 w-3.5" />
-          {loading ? 'Menyimpan...' : 'Simpan'}
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.save}</kbd>
-        </Button>
+        <ToolbarButton icon={Save} label={loading ? 'Simpan...' : 'Simpan'} hotkey={hk.save} onClick={onSave} disabled={!isEditing || loading} active={isEditing} />
       )}
       {onDelete && (
-        <Button
-          variant={isEditing ? 'ghost' : 'outline'}
-          size="sm"
-          onClick={onDelete}
-          disabled={isEditing || !canDelete || loading}
-          className="gap-1.5 text-xs text-destructive hover:text-destructive"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Hapus
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.delete}</kbd>
-        </Button>
+        <ToolbarButton icon={Trash2} label="Hapus" hotkey={hk.delete} onClick={onDelete} disabled={isEditing || !canDelete || loading} destructive />
       )}
       {onCancel && (
-        <Button
-          variant={isEditing ? 'outline' : 'ghost'}
-          size="sm"
-          onClick={onCancel}
-          disabled={!isEditing || loading}
-          className="gap-1.5 text-xs"
-        >
-          <X className="h-3.5 w-3.5" />
-          Batal
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.cancel}</kbd>
-        </Button>
+        <ToolbarButton icon={X} label="Batal" hotkey={hk.cancel} onClick={onCancel} disabled={!isEditing || loading} />
       )}
 
-      <Separator orientation="vertical" className="mx-1 h-6" />
+      <Separator orientation="vertical" className="mx-1 h-8" />
 
       {onPrint && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onPrint}
-          disabled={isEditing || loading}
-          className="gap-1.5 text-xs"
-        >
-          <Printer className="h-3.5 w-3.5" />
-          Cetak
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.print}</kbd>
-        </Button>
+        <ToolbarButton icon={Printer} label="Cetak" hotkey={hk.print} onClick={onPrint} disabled={isEditing || loading} />
       )}
       {onExport && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onExport}
-          disabled={isEditing || loading}
-          className="gap-1.5 text-xs"
-        >
-          <FileSpreadsheet className="h-3.5 w-3.5" />
-          Export
-          <kbd className="ml-1 text-[10px] opacity-60">{hk.export}</kbd>
-        </Button>
+        <ToolbarButton icon={FileSpreadsheet} label="Export" hotkey={hk.export} onClick={onExport} disabled={isEditing || loading} />
       )}
 
       {extraButtons && (
         <>
-          <Separator orientation="vertical" className="mx-1 h-6" />
+          <Separator orientation="vertical" className="mx-1 h-8" />
           {extraButtons}
         </>
       )}

@@ -1,7 +1,6 @@
 import {
   IsString,
   IsNotEmpty,
-  IsDateString,
   IsArray,
   IsNumber,
   IsOptional,
@@ -23,9 +22,6 @@ export class TransferItemDto {
 }
 
 export class CreateTransferDto {
-  @IsDateString({}, { message: 'Tanggal transfer harus berupa tanggal valid' })
-  transferDate!: string;
-
   @IsOptional()
   @IsString()
   destination?: string;

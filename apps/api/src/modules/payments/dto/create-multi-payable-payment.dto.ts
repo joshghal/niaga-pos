@@ -11,9 +11,6 @@ export class PayableAllocationDto {
 }
 
 export class CreateMultiPayablePaymentDto {
-  @IsDateString({}, { message: 'Tanggal pembayaran tidak valid' })
-  paymentDate!: string;
-
   @IsOptional()
   @IsString()
   paymentMethod?: string;

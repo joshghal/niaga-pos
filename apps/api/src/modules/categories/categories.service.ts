@@ -17,6 +17,7 @@ export interface CategoryTree {
   parentId: number | null;
   createdAt: Date;
   children: CategoryTree[];
+  _count: { products: number; customers: number };
 }
 
 /** Category detail with product count */
@@ -48,18 +49,41 @@ export class CategoriesService {
    */
   async findAll(): Promise<CategoryTree[]> {
     // Fetch all categories sorted A-Z by name
-    const allCategories = await this.prisma.category.findMany({
-      orderBy: { name: 'asc' },
-    });
+    const [allCategories, customerCounts] = await Promise.all([
+      this.prisma.category.findMany({
+        orderBy: { name: 'asc' },
+        include: {
+          _count: { select: { products: true } },
+        },
+      }),
+      // VB6: Customer.Kategori is free-text matching category name
+      this.prisma.customer.groupBy({
+        by: ['category'],
+        where: { category: { not: null }, isActive: true },
+        _count: true,
+      }),
+    ]);
+
+    // Build customer count lookup by category name
+    const customerCountMap = new Map<string, number>();
+    for (const row of customerCounts) {
+      if (row.category) {
+        customerCountMap.set(row.category.toLowerCase(), row._count);
+      }
+    }
 
     // Build a map for quick lookup
     const categoryMap = new Map<number, CategoryTree>();
     const rootCategories: CategoryTree[] = [];
 
-    // Initialize all categories with empty children array
+    // Initialize all categories with empty children array + customer count
     allCategories.forEach((cat) => {
       categoryMap.set(cat.id, {
         ...cat,
+        _count: {
+          products: cat._count.products,
+          customers: customerCountMap.get(cat.name.toLowerCase()) || 0,
+        },
         children: [],
       });
     });

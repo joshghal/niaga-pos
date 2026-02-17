@@ -48,9 +48,9 @@ export function ComboboxSearch({ placeholder, fetchFn, onChange, value }: Combob
   return (
     <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o) setSearchTerm(''); }}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" className="justify-between w-full">
-          {selectedLabel || placeholder}
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        <Button variant="outline" role="combobox" className="h-10 justify-between w-full text-sm font-normal">
+          <span className="truncate">{selectedLabel || placeholder}</span>
+          <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-[300px] p-0">

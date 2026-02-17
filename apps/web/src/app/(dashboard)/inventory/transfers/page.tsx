@@ -2,9 +2,12 @@
 
 import { useState, useEffect } from 'react';
 import { ColumnDef } from '@tanstack/react-table';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Camera } from 'lucide-react';
+import { CameraScanner } from '@/components/shared/camera-scanner';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -13,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { inventoryService } from '@/services/inventory.service';
 import { productsService } from '@/services/products.service';
 import { customersService } from '@/services/customers.service';
@@ -45,10 +49,11 @@ export default function TransfersPage() {
   const [transferTypes, setTransferTypes] = useState<TransferType[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
-    transferDate: new Date().toISOString().slice(0, 10),
+    transferDate: getServerToday(),
     transferType: '',
     customerId: '',
     notes: '',
@@ -61,6 +66,7 @@ export default function TransfersPage() {
     quantity: '',
     sellPrice: '',
   });
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   useHotkeys({
     f2: () => handleAdd(),
@@ -121,6 +127,8 @@ export default function TransfersPage() {
     loadData();
   }, [accessToken]);
 
+  useRefreshOnFocus(loadData);
+
   const fetchProducts = async (search: string) => {
     if (!accessToken) return [];
     try {
@@ -154,7 +162,7 @@ export default function TransfersPage() {
 
   const handleAdd = () => {
     setFormData({
-      transferDate: new Date().toISOString().slice(0, 10),
+      transferDate: getServerToday(),
       transferType: '',
       customerId: '',
       notes: '',
@@ -199,9 +207,9 @@ export default function TransfersPage() {
       return;
     }
 
+    setSaving(true);
     try {
       await inventoryService.createTransfer({
-        transferDate: formData.transferDate,
         transferType: formData.transferType,
         customerId: formData.customerId,
         notes: formData.notes,
@@ -218,11 +226,14 @@ export default function TransfersPage() {
     } catch (error) {
       toast.error('Gagal menyimpan transfer stok');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan transfer..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Transfer Stok / Stock Transfers</h1>
       </div>
@@ -238,6 +249,19 @@ export default function TransfersPage() {
         columns={columns}
         data={transfers}
         loading={loading}
+      />
+
+      <CameraScanner
+        open={cameraOpen}
+        onScan={async (code) => {
+          setCameraOpen(false);
+          try {
+            const product = await productsService.lookupProduct(code, accessToken || '');
+            setCurrentItem({ ...currentItem, productId: product.id, sellPrice: String(Number(product.sellPrice1)) });
+            toast.success(`${product.name}`);
+          } catch { toast.error(`Barang tidak ditemukan: ${code}`); }
+        }}
+        onClose={() => setCameraOpen(false)}
       />
 
       {/* Add Dialog */}
@@ -306,12 +330,19 @@ export default function TransfersPage() {
               <div className="grid grid-cols-4 gap-2">
                 <div className="col-span-2">
                   <Label>Produk</Label>
-                  <ComboboxSearch
-                    placeholder="Pilih Produk"
-                    fetchFn={fetchProducts}
-                    onChange={(value) => setCurrentItem({ ...currentItem, productId: value })}
-                    value={currentItem.productId}
-                  />
+                  <div className="flex gap-1">
+                    <div className="flex-1">
+                      <ComboboxSearch
+                        placeholder="Pilih Produk"
+                        fetchFn={fetchProducts}
+                        onChange={(value) => setCurrentItem({ ...currentItem, productId: value })}
+                        value={currentItem.productId}
+                      />
+                    </div>
+                    <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" onClick={() => setCameraOpen(true)} title="Scan barcode">
+                      <Camera className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
                 <div>
                   <Label htmlFor="qty">Qty</Label>

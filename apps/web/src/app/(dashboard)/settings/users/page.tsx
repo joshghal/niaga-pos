@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { usersService, User, PermissionOverride } from '@/services/users.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
@@ -13,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Search, KeyRound, Shield } from 'lucide-react';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 // ── Role options ────────────────────────────────────────────────────────────
 const ROLE_OPTIONS = [
@@ -76,6 +78,7 @@ export default function UsersPage() {
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
 
@@ -126,6 +129,8 @@ export default function UsersPage() {
     loadUsers(1);
   }, [loadUsers]);
 
+  useRefreshOnFocus(() => loadUsers(1));
+
   const loadMore = useCallback(() => {
     if (!loadingMore && hasMore) {
       loadUsers(page + 1, true);
@@ -160,6 +165,7 @@ export default function UsersPage() {
   const handleCancel = useCallback(() => {
     if (editingRowId === '__new__') {
       setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+      setSelectedRowId(null);
     }
     setEditingRowId(null);
     setEditBuffer(null);
@@ -175,11 +181,11 @@ export default function UsersPage() {
     }
 
     try {
-      setLoading(true);
+      setSaving(true);
       if (editingRowId === '__new__') {
         if (!password || String(password).length < 4) {
           toast.error('Password minimal 4 karakter');
-          setLoading(false);
+          setSaving(false);
           return;
         }
         await usersService.createUser(
@@ -202,7 +208,7 @@ export default function UsersPage() {
     } catch (err: any) {
       toast.error(err.message || 'Gagal menyimpan');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }, [editBuffer, editingRowId, accessToken, loadUsers]);
 
@@ -348,7 +354,8 @@ export default function UsersPage() {
   const selectedName = rows.find((r) => r._id === selectedRowId)?.fullName ?? '';
 
   return (
-    <div className="flex h-full flex-col gap-1.5 p-3">
+    <div className="relative flex h-full flex-col gap-1.5 p-3">
+      {saving && <SavingOverlay message="Menyimpan data pengguna..." />}
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}

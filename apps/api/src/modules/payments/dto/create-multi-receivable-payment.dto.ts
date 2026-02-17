@@ -11,9 +11,6 @@ export class ReceivableAllocationDto {
 }
 
 export class CreateMultiReceivablePaymentDto {
-  @IsDateString({}, { message: 'Tanggal pembayaran tidak valid' })
-  paymentDate!: string;
-
   @IsOptional()
   @IsString()
   paymentMethod?: string;

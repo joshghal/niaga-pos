@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { paymentsService, type Giro } from '@/services/payments.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -29,6 +31,7 @@ export default function GiroPage() {
   const [bounceReason, setBounceReason] = useState('');
   const [bounceDialogOpen, setBounceDialogOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -57,9 +60,12 @@ export default function GiroPage() {
     }
   };
 
+  useRefreshOnFocus(loadGiros);
+
   const handleClear = async (giro: Giro) => {
     if (!confirm(`Cairkan giro ${giro.giroNumber}?`)) return;
     setProcessing(true);
+    setSaving(true);
     try {
       if (giroType === 'receivable') {
         await paymentsService.clearGiroReceivable(giro.id, accessToken || '');
@@ -72,6 +78,7 @@ export default function GiroPage() {
       toast.error('Gagal mencairkan giro');
     } finally {
       setProcessing(false);
+      setSaving(false);
     }
   };
 
@@ -93,6 +100,7 @@ export default function GiroPage() {
       return;
     }
     setProcessing(true);
+    setSaving(true);
     try {
       if (giroType === 'receivable') {
         await paymentsService.bounceGiroReceivable(selectedGiro.id, bounceReason, accessToken || '');
@@ -106,6 +114,7 @@ export default function GiroPage() {
       toast.error('Gagal menolak giro');
     } finally {
       setProcessing(false);
+      setSaving(false);
     }
   };
 
@@ -133,7 +142,8 @@ export default function GiroPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="relative flex h-full flex-col gap-4 p-4">
+      {saving && <SavingOverlay message="Menyimpan giro..." />}
       <h1 className="text-xl font-bold">Manajemen Giro</h1>
 
       {/* Date Range Filter */}

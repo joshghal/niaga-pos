@@ -43,7 +43,7 @@ export class ReturnsService {
 
   async createSaleReturn(dto: CreateSaleReturnDto, operator: string) {
     // RET-03: Date validation — VB6: FrmReturPenjualan.frm:922-946
-    const returnDate = new Date(dto.returnDate);
+    const returnDate = new Date();
     const today = new Date();
     today.setHours(23, 59, 59, 999);
     if (returnDate > today) {
@@ -169,7 +169,7 @@ export class ReturnsService {
         const returnNumber = await this.generateReturnNumber(
           tx,
           'RJ',
-          new Date(dto.returnDate),
+          returnDate,
         );
 
         // Create sale return record
@@ -177,7 +177,7 @@ export class ReturnsService {
           data: {
             returnNumber,
             ...(dto.saleHeaderId ? { saleHeaderId: dto.saleHeaderId } : {}),
-            returnDate: new Date(dto.returnDate),
+            returnDate: returnDate,
             productId: dto.productId,
             quantity: returnQty.toNumber(),
             sellPrice: sellPrice.toNumber(),
@@ -242,7 +242,7 @@ export class ReturnsService {
         if (sale.paymentType === 'tunai') {
           await tx.cashTransaction.create({
             data: {
-              transactionDate: new Date(dto.returnDate),
+              transactionDate: returnDate,
               direction: 'keluar',
               amount: returnValue.toDecimalPlaces(2).toNumber(),
               description: `Retur penjualan ${returnNumber} dari faktur ${sale.invoiceNumber}`,
@@ -331,7 +331,7 @@ export class ReturnsService {
             const overpayment = totalPaid.minus(postReturnTotal).toDecimalPlaces(2);
             if (overpayment.gt(0)) {
               await this.financeService.createCashEntryInTx(tx, {
-                date: new Date(dto.returnDate),
+                date: returnDate,
                 direction: 'keluar',
                 amount: overpayment.toNumber(),
                 description: `Refund kelebihan bayar retur ${returnNumber} dari faktur ${sale.invoiceNumber}`,
@@ -422,7 +422,7 @@ export class ReturnsService {
         : costPrice;
     const returnValue = sellPrice.mul(returnQty).toDecimalPlaces(2);
     const returnMode = dto.returnMode ?? 'cash';
-    const returnDate = new Date(dto.returnDate);
+    const returnDate = new Date(new Date());
 
     return this.prisma.$transaction(
       async (tx) => {
@@ -579,7 +579,7 @@ export class ReturnsService {
     operator: string,
   ) {
     // RET-04: Date validation — VB6: FrmReturPembelian.frm
-    const purchReturnDate = new Date(dto.returnDate);
+    const purchReturnDate = new Date(new Date());
     const todayPr = new Date();
     todayPr.setHours(23, 59, 59, 999);
     if (purchReturnDate > todayPr) {
@@ -629,13 +629,13 @@ export class ReturnsService {
       }
 
       return this.prisma.$transaction(async (tx) => {
-        const returnNumber = await this.generateReturnNumber(tx, 'RB', new Date(dto.returnDate));
+        const returnNumber = await this.generateReturnNumber(tx, 'RB', new Date(new Date()));
 
         const purchaseReturn = await tx.purchaseReturn.create({
           data: {
             returnNumber,
             purchaseHeaderId: null,
-            returnDate: new Date(dto.returnDate),
+            returnDate: new Date(new Date()),
             productId: dto.productId,
             supplierId: dto.supplierId!,
             quantity: returnQty.toNumber(),
@@ -852,7 +852,7 @@ export class ReturnsService {
         const returnNumber = await this.generateReturnNumber(
           tx,
           'RB',
-          new Date(dto.returnDate),
+          new Date(new Date()),
         );
 
         // Create purchase return record
@@ -860,7 +860,7 @@ export class ReturnsService {
           data: {
             returnNumber,
             purchaseHeaderId: dto.purchaseHeaderId!,
-            returnDate: new Date(dto.returnDate),
+            returnDate: new Date(new Date()),
             productId: dto.productId,
             supplierId: purchase.supplierId,
             quantity: returnQty.toNumber(),

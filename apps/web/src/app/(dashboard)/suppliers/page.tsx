@@ -4,12 +4,14 @@ import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { suppliersService, Supplier } from '@/services/suppliers.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { History, X } from 'lucide-react';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 const PAGE_SIZE = 50;
 
@@ -48,6 +50,7 @@ export default function SuppliersPage() {
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -79,6 +82,8 @@ export default function SuppliersPage() {
   useEffect(() => {
     loadSuppliers(1, false);
   }, [searchValue]);
+
+  useRefreshOnFocus(() => loadSuppliers(1, false));
 
   const loadMore = useCallback(() => {
     if (!loadingMore && hasMore) loadSuppliers(page + 1, true);
@@ -120,7 +125,7 @@ export default function SuppliersPage() {
       }
     }
     try {
-      setLoading(true);
+      setSaving(true);
       const dto = {
         code: String(editBuffer.code),
         name: String(editBuffer.name),
@@ -142,13 +147,14 @@ export default function SuppliersPage() {
     } catch (error: any) {
       toast.error('Gagal menyimpan supplier: ' + error.message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
   const handleCancel = () => {
     if (editingRowId === '__new__') {
       setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+      setSelectedRowId(null);
     }
     setEditingRowId(null);
     setEditBuffer(null);
@@ -183,7 +189,8 @@ export default function SuppliersPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-1.5 p-3">
+    <div className="relative flex h-full flex-col gap-1.5 p-3">
+      {saving && <SavingOverlay message="Menyimpan data supplier..." />}
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}

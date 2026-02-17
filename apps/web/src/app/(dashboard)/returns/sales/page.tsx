@@ -4,13 +4,18 @@ import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday, getServerDaysAgo } from '@/lib/server-time';
 import { salesService, type Sale } from '@/services/sales.service';
+import { productsService } from '@/services/products.service';
 import { returnsService, type SaleReturn } from '@/services/returns.service';
+import { Camera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
+import { CameraScanner } from '@/components/shared/camera-scanner';
 
 interface ReturnItem {
   productId: string;
@@ -32,9 +37,10 @@ export default function SaleReturnsPage() {
   const [nonInvoiceMode, setNonInvoiceMode] = useState(false);
   const [deductPoints, setDeductPoints] = useState(true);
   const [returnMode, setReturnMode] = useState<'cash' | 'deposit' | 'points'>('cash');
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [dateRange, setDateRange] = useState({
-    from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-    to: new Date().toISOString().slice(0, 10),
+    from: getServerDaysAgo(30),
+    to: getServerToday(),
   });
 
   useHotkeys({
@@ -159,7 +165,8 @@ export default function SaleReturnsPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="relative flex h-full flex-col gap-4 p-4">
+      {saving && <SavingOverlay message="Menyimpan retur..." />}
       <h1 className="text-xl font-bold">Retur Penjualan</h1>
 
       {/* Non-Invoice Toggle */}
@@ -228,8 +235,39 @@ export default function SaleReturnsPage() {
           <Button onClick={handleSearch} disabled={loading} className="mt-6">
             {loading ? 'Mencari...' : 'Cari'}
           </Button>
+          <Button variant="outline" className="mt-6" onClick={() => setCameraOpen(true)} title="Scan barcode produk">
+            <Camera className="h-4 w-4" />
+          </Button>
         </div>
       )}
+
+      <CameraScanner
+        open={cameraOpen}
+        onScan={async (code) => {
+          setCameraOpen(false);
+          setInvoiceSearch(code);
+          // Try as invoice number first
+          try {
+            const res = await salesService.listSales({ search: code }, accessToken!);
+            if ((res?.data ?? []).length > 0) {
+              const sale = await salesService.getSale(res.data[0].id, accessToken!);
+              setSelectedSale(sale);
+              setReturnItems((sale.items || []).map((item: any) => ({
+                productId: item.productId,
+                code: item.product?.code || '',
+                name: item.product?.name || '',
+                qtyBeli: item.quantity,
+                qtyRetur: 0,
+                sellPrice: item.sellPrice,
+              })));
+              toast.success('Faktur ditemukan');
+              return;
+            }
+          } catch { /* not an invoice, ignore */ }
+          toast.error('Faktur tidak ditemukan');
+        }}
+        onClose={() => setCameraOpen(false)}
+      />
 
       {/* Invoice Details */}
       {selectedSale && (

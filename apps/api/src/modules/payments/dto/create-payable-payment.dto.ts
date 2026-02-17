@@ -4,9 +4,6 @@ export class CreatePayablePaymentDto {
   @IsUUID('4', { message: 'ID faktur pembelian tidak valid' })
   purchaseHeaderId!: string;
 
-  @IsDateString({}, { message: 'Tanggal pembayaran tidak valid' })
-  paymentDate!: string;
-
   @IsNumber({}, { message: 'Jumlah pembayaran harus berupa angka' })
   @Min(0.01, { message: 'Jumlah pembayaran harus lebih dari 0' })
   amount!: number;

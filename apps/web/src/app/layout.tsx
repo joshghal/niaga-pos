@@ -1,18 +1,17 @@
-'use client';
-
-import { useState } from 'react';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { Toaster } from 'sonner';
-import { createQueryClient } from '@/lib/query-client';
+import type { Metadata } from 'next';
+import { Providers } from './providers';
 import './globals.css';
+
+export const metadata: Metadata = {
+  title: 'POS GROSIR 6.0',
+  description: 'Selling Management System — Centraldata Software',
+};
 
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [queryClient] = useState(() => createQueryClient());
-
   return (
     <html lang="id" suppressHydrationWarning>
       <body className="min-h-screen antialiased">
@@ -21,10 +20,7 @@ export default function RootLayout({
             __html: `try{document.documentElement.classList.toggle('dark',localStorage.getItem('kompres-theme')==='dark')}catch(e){}`,
           }}
         />
-        <QueryClientProvider client={queryClient}>
-          {children}
-          <Toaster position="top-right" richColors />
-        </QueryClientProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

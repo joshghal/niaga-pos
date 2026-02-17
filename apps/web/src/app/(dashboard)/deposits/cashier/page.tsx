@@ -5,11 +5,14 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 
 interface CashierDeposit {
@@ -25,10 +28,11 @@ export default function CashierDepositsPage() {
   const [deposits, setDeposits] = useState<CashierDeposit[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
-    depositDate: new Date().toISOString().slice(0, 10),
+    depositDate: getServerToday(),
     cashierName: '',
     amount: '',
   });
@@ -73,9 +77,11 @@ export default function CashierDepositsPage() {
     loadData();
   }, [accessToken]);
 
+  useRefreshOnFocus(loadData);
+
   const handleAdd = () => {
     setFormData({
-      depositDate: new Date().toISOString().slice(0, 10),
+      depositDate: getServerToday(),
       cashierName: '',
       amount: '',
     });
@@ -86,9 +92,9 @@ export default function CashierDepositsPage() {
     e.preventDefault();
     if (!accessToken) return;
 
+    setSaving(true);
     try {
       await financeService.createCashierDeposit({
-        depositDate: formData.depositDate,
         cashierName: formData.cashierName,
         amount: Number(formData.amount),
       }, accessToken || undefined);
@@ -99,11 +105,14 @@ export default function CashierDepositsPage() {
     } catch (error) {
       toast.error('Gagal menyimpan setoran kasir');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan setoran..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Setoran Kasir / Cashier Deposits</h1>
       </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
@@ -9,7 +9,9 @@ import { usePurchaseStore } from '@/hooks/use-purchase-store';
 import { UserRole } from '@kompres/shared';
 import NewPurchasePage from '../new/page';
 
+// In jsdom, apiClient uses API_BASE='' so fetch goes to http://localhost/api/...
 const API_URL = 'http://localhost:3001';
+const JSDOM_URL = 'http://localhost';
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -35,9 +37,12 @@ describe('New Purchase Page', () => {
       }),
       http.get(`${API_URL}/api/products/lookup`, () => {
         return HttpResponse.json({
-          id: 'p1', code: 'BRG001', barcode: '8990001234567',
-          name: 'Indomie Goreng', unit: 'DUS',
-          costPrice: '85000', sellPrice1: '95000', stockActual: 100,
+          message: 'Barang ditemukan',
+          data: {
+            id: 'p1', code: 'BRG001', barcode: '8990001234567',
+            name: 'Indomie Goreng', unit: 'DUS',
+            costPrice: '85000', sellPrice1: '95000', stockActual: 100,
+          },
         });
       }),
     );
@@ -47,7 +52,7 @@ describe('New Purchase Page', () => {
     useAuthStore.getState().logout();
   });
 
-  it('renders PurchaseGrid', () => {
+  it('renders barcode input in grid', () => {
     renderWithProviders(<NewPurchasePage />);
     expect(screen.getByPlaceholderText(/kode barang/i)).toBeInTheDocument();
   });
@@ -57,21 +62,40 @@ describe('New Purchase Page', () => {
     expect(screen.getByText(/pilih supplier/i)).toBeInTheDocument();
   });
 
-  it('renders payment type selector', () => {
+  it('renders payment type selector (Tunai/Kredit)', () => {
     renderWithProviders(<NewPurchasePage />);
     expect(screen.getByLabelText('Tunai')).toBeInTheDocument();
     expect(screen.getByLabelText('Kredit')).toBeInTheDocument();
   });
 
-  it('renders save button', () => {
+  it('renders toolbar with all VB6 buttons', () => {
     renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByRole('button', { name: /cari/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /simpan/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /hapus/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /batal/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /supplier/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /kalkulator/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /histori/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /lap\.beli/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /barang/i })).toBeInTheDocument();
+  });
+
+  it('renders Otomatis and Koreksi buttons', () => {
+    renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByText('Otomatis')).toBeInTheDocument();
+    expect(screen.getByText('Koreksi')).toBeInTheDocument();
+  });
+
+  it('renders invoice number input', () => {
+    renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByPlaceholderText('Nomor Faktur')).toBeInTheDocument();
   });
 
   it('sends correct field names in purchase payload', async () => {
     let capturedPayload: any = null;
     server.use(
-      http.post(`${API_URL}/api/purchases`, async ({ request }) => {
+      http.post(`${JSDOM_URL}/api/purchases`, async ({ request }) => {
         capturedPayload = await request.json();
         return HttpResponse.json({
           message: 'Success',
@@ -81,7 +105,6 @@ describe('New Purchase Page', () => {
     );
 
     // Set up store with supplier and item
-    const { usePurchaseStore } = require('@/hooks/use-purchase-store');
     usePurchaseStore.getState().setSupplierId('sup1');
     usePurchaseStore.getState().addItem({
       productId: 'p1', code: 'BRG001', name: 'Indomie',
@@ -89,10 +112,9 @@ describe('New Purchase Page', () => {
       qty: 2, disc1: 5, disc2: 3,
     });
 
-    const user = userEvent.setup();
     renderWithProviders(<NewPurchasePage />);
 
-    await user.click(screen.getByRole('button', { name: /simpan/i }));
+    fireEvent.click(screen.getByRole('button', { name: /simpan/i }));
 
     await waitFor(() => {
       expect(capturedPayload).not.toBeNull();
@@ -114,71 +136,44 @@ describe('New Purchase Page', () => {
     expect(detail.disc2).toBeUndefined();
   });
 
-  it('does not send notes in purchase payload (backend has no notes field)', async () => {
-    let capturedPayload: any = null;
-    server.use(
-      http.post(`${API_URL}/api/purchases`, async ({ request }) => {
-        capturedPayload = await request.json();
-        return HttpResponse.json({
-          message: 'Success',
-          data: { id: 'pur2', invoiceNumber: 'PUR-002' },
-        }, { status: 201 });
-      })
-    );
-
-    const { usePurchaseStore } = require('@/hooks/use-purchase-store');
-    usePurchaseStore.getState().setSupplierId('sup1');
-    usePurchaseStore.getState().setNotes('Test catatan');
-    usePurchaseStore.getState().addItem({
-      productId: 'p1', code: 'BRG001', name: 'Indomie',
-      unit: 'DUS', purchasePrice: 85000,
-    });
-
-    const user = userEvent.setup();
-    renderWithProviders(<NewPurchasePage />);
-
-    await user.click(screen.getByRole('button', { name: /simpan/i }));
-
-    await waitFor(() => {
-      expect(capturedPayload).not.toBeNull();
-    });
-
-    // Backend CreatePurchaseDto has no 'notes' field - sending it causes 400
-    expect(capturedPayload.notes).toBeUndefined();
-  });
-
-  it('renders invoice number input', () => {
-    renderWithProviders(<NewPurchasePage />);
-    expect(screen.getByPlaceholderText(/^no\. faktur \(opsional\)$/i)).toBeInTheDocument();
-  });
-
-  it('renders konversi payment option', () => {
-    renderWithProviders(<NewPurchasePage />);
-    expect(screen.getByLabelText('Konversi')).toBeInTheDocument();
-  });
-
-  it('shows dueDate input for kredit', async () => {
+  it('shows DP and Jatuh Tempo for kredit', async () => {
     renderWithProviders(<NewPurchasePage />);
 
     const user = userEvent.setup();
     await user.click(screen.getByLabelText('Kredit'));
 
-    expect(screen.getByPlaceholderText(/jatuh tempo/i)).toBeInTheDocument();
+    expect(screen.getByText('DP:')).toBeInTheDocument();
+    expect(screen.getByText('Jatuh Tempo:')).toBeInTheDocument();
   });
 
   // P0-7: Purchase checkboxes
-  it('should render Potong Kas checkbox', () => {
+  it('renders Potong Kas checkbox', () => {
     renderWithProviders(<NewPurchasePage />);
     expect(screen.getByText('Potong Kas')).toBeInTheDocument();
   });
 
-  it('should render Validasi checkbox', () => {
+  it('renders Validasi checkbox', () => {
     renderWithProviders(<NewPurchasePage />);
     expect(screen.getByText('Validasi')).toBeInTheDocument();
   });
 
-  it('should render tax invoice number input', () => {
+  it('renders Tampilkan Harga Jual checkbox', () => {
     renderWithProviders(<NewPurchasePage />);
-    expect(screen.getByPlaceholderText(/no.*faktur pajak/i)).toBeInTheDocument();
+    expect(screen.getByText(/tampilkan harga jual/i)).toBeInTheDocument();
+  });
+
+  it('renders total label', () => {
+    renderWithProviders(<NewPurchasePage />);
+    expect(screen.getByText('Total Nilai Pembelian')).toBeInTheDocument();
+  });
+
+  it('Otomatis generates invoice number', async () => {
+    renderWithProviders(<NewPurchasePage />);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByText('Otomatis'));
+
+    const input = screen.getByPlaceholderText('Nomor Faktur') as HTMLInputElement;
+    expect(input.value).toMatch(/^NB-/);
   });
 });

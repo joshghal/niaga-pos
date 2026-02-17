@@ -2,9 +2,12 @@
 
 import { useState, useEffect } from 'react';
 import { ColumnDef } from '@tanstack/react-table';
-import { Plus } from 'lucide-react';
+import { Plus, Camera } from 'lucide-react';
+import { CameraScanner } from '@/components/shared/camera-scanner';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -12,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { inventoryService } from '@/services/inventory.service';
 import { productsService } from '@/services/products.service';
 
@@ -30,6 +34,9 @@ export default function AdjustmentsPage() {
   const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -98,6 +105,8 @@ export default function AdjustmentsPage() {
     loadData();
   }, [accessToken]);
 
+  useRefreshOnFocus(loadData);
+
   const fetchProducts = async (search: string) => {
     if (!accessToken) return [];
     try {
@@ -125,9 +134,9 @@ export default function AdjustmentsPage() {
     e.preventDefault();
     if (!accessToken) return;
 
+    setSaving(true);
     try {
       await inventoryService.createAdjustment({
-        adjustmentDate: new Date().toISOString().slice(0, 10),
         productId: formData.productId,
         quantity: Number(formData.quantity),
         reason: formData.reason,
@@ -139,11 +148,14 @@ export default function AdjustmentsPage() {
     } catch (error) {
       toast.error('Gagal menyimpan penyesuaian stok');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan penyesuaian..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Penyesuaian Stok / Stock Adjustments</h1>
       </div>
@@ -161,6 +173,19 @@ export default function AdjustmentsPage() {
         loading={loading}
       />
 
+      <CameraScanner
+        open={cameraOpen}
+        onScan={async (code) => {
+          setCameraOpen(false);
+          try {
+            const product = await productsService.lookupProduct(code, accessToken || '');
+            setFormData({ ...formData, productId: product.id });
+            toast.success(`${product.name}`);
+          } catch { toast.error(`Barang tidak ditemukan: ${code}`); }
+        }}
+        onClose={() => setCameraOpen(false)}
+      />
+
       {/* Add Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>
@@ -170,12 +195,19 @@ export default function AdjustmentsPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <Label htmlFor="product">Barang</Label>
-              <ComboboxSearch
-                placeholder="Pilih Barang"
-                fetchFn={fetchProducts}
-                onChange={(value) => setFormData({ ...formData, productId: value })}
-                value={formData.productId}
-              />
+              <div className="flex gap-1">
+                <div className="flex-1">
+                  <ComboboxSearch
+                    placeholder="Pilih Barang"
+                    fetchFn={fetchProducts}
+                    onChange={(value) => setFormData({ ...formData, productId: value })}
+                    value={formData.productId}
+                  />
+                </div>
+                <Button type="button" variant="outline" size="icon" className="h-9 w-9 shrink-0" onClick={() => setCameraOpen(true)} title="Scan barcode">
+                  <Camera className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
 
             <div>

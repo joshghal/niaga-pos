@@ -6,7 +6,6 @@ export interface CreatePurchaseDto {
   purchaseType: PurchaseType;
   taxRate: number;
   downPayment?: number;
-  purchaseDate: string;
   invoiceNumber?: string;
   dueDate?: string;
   createKasEntry?: boolean;

@@ -63,4 +63,9 @@
   input[list]::-webkit-calendar-picker-indicator {
     display: none !important;
   }
+  /* Date/time picker icon — invert in dark mode */
+  .dark input[type="date"]::-webkit-calendar-picker-indicator,
+  .dark input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.8);
+  }
 }

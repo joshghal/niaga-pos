@@ -126,14 +126,14 @@ export class PaymentsService {
 
       const receiptNumber = await this.generateReceivableReceiptNumber(
         tx,
-        new Date(dto.paymentDate),
+        new Date(new Date()),
       );
 
       const payment = await tx.receivablePayment.create({
         data: {
           receiptNumber,
           saleHeaderId: dto.saleHeaderId,
-          paymentDate: new Date(dto.paymentDate),
+          paymentDate: new Date(new Date()),
           amount: paymentAmount.toNumber(),
           paymentMethod: dto.paymentMethod ?? null,
           operator,
@@ -154,7 +154,7 @@ export class PaymentsService {
 
       // C1: Create deposit debit entry
       if (dto.paymentMethod === 'deposit') {
-        const dpDateStr = new Date(dto.paymentDate)
+        const dpDateStr = new Date(new Date())
           .toISOString()
           .slice(2, 10)
           .replace(/-/g, '');
@@ -174,7 +174,7 @@ export class PaymentsService {
         await tx.customerDeposit.create({
           data: {
             receiptNumber: dpReceiptNo,
-            depositDate: new Date(dto.paymentDate),
+            depositDate: new Date(new Date()),
             customerId: sale.customerId!,
             creditAmount: 0,
             debitAmount: paymentAmount.toNumber(),
@@ -235,7 +235,7 @@ export class PaymentsService {
         }
         await tx.cashTransaction.create({
           data: {
-            transactionDate: new Date(dto.paymentDate),
+            transactionDate: new Date(new Date()),
             direction: 'masuk',
             amount: paymentAmount.toNumber(),
             description,
@@ -431,14 +431,14 @@ export class PaymentsService {
     return this.prisma.$transaction(async (tx) => {
       const receiptNumber = await this.generatePayableReceiptNumber(
         tx,
-        new Date(dto.paymentDate),
+        new Date(new Date()),
       );
 
       const payment = await tx.payablePayment.create({
         data: {
           receiptNumber,
           purchaseHeaderId: dto.purchaseHeaderId,
-          paymentDate: new Date(dto.paymentDate),
+          paymentDate: new Date(new Date()),
           amount: paymentAmount.toNumber(),
           operator,
         },
@@ -474,7 +474,7 @@ export class PaymentsService {
       if (dto.createKasEntry === true) {
         await tx.cashTransaction.create({
           data: {
-            transactionDate: new Date(dto.paymentDate),
+            transactionDate: new Date(new Date()),
             direction: 'keluar',
             amount: paymentAmount.toNumber(),
             description: `Pembayaran hutang ke faktur ${purchase.invoiceNumber}, kwitansi ${receiptNumber}`,
@@ -1103,13 +1103,13 @@ export class PaymentsService {
         // Create payment record for each settled invoice (VB6: TambahData "Pembayaran_Penjualan")
         const receiptNumber = await this.generateReceivableReceiptNumber(
           tx,
-          new Date(dto.paymentDate),
+          new Date(new Date()),
         );
         await tx.receivablePayment.create({
           data: {
             receiptNumber,
             saleHeaderId: invoice.id,
-            paymentDate: new Date(dto.paymentDate),
+            paymentDate: new Date(new Date()),
             amount: outstanding.toNumber(),
             paymentMethod: 'batch_settlement',
             operator: 'system',
@@ -1255,14 +1255,14 @@ export class PaymentsService {
 
         const receiptNumber = await this.generateReceivableReceiptNumber(
           tx,
-          new Date(dto.paymentDate),
+          new Date(new Date()),
         );
 
         const payment = await tx.receivablePayment.create({
           data: {
             receiptNumber,
             saleHeaderId: alloc.saleHeaderId,
-            paymentDate: new Date(dto.paymentDate),
+            paymentDate: new Date(new Date()),
             amount: paymentAmount.toNumber(),
             paymentMethod: dto.paymentMethod ?? null,
             operator,
@@ -1296,7 +1296,7 @@ export class PaymentsService {
           }
           await tx.cashTransaction.create({
             data: {
-              transactionDate: new Date(dto.paymentDate),
+              transactionDate: new Date(new Date()),
               direction: 'masuk',
               amount: paymentAmount.toNumber(),
               description,
@@ -1379,14 +1379,14 @@ export class PaymentsService {
 
         const receiptNumber = await this.generatePayableReceiptNumber(
           tx,
-          new Date(dto.paymentDate),
+          new Date(new Date()),
         );
 
         const payment = await tx.payablePayment.create({
           data: {
             receiptNumber,
             purchaseHeaderId: alloc.purchaseHeaderId,
-            paymentDate: new Date(dto.paymentDate),
+            paymentDate: new Date(new Date()),
             amount: paymentAmount.toNumber(),
             operator,
           },
@@ -1411,7 +1411,7 @@ export class PaymentsService {
         if (dto.createKasEntry === true) {
           await tx.cashTransaction.create({
             data: {
-              transactionDate: new Date(dto.paymentDate),
+              transactionDate: new Date(new Date()),
               direction: 'keluar',
               amount: paymentAmount.toNumber(),
               description: `Pembayaran hutang ke faktur ${purchase.invoiceNumber}, kwitansi ${receiptNumber}`,

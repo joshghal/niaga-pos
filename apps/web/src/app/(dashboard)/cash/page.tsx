@@ -5,6 +5,8 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -12,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 
 interface CashTransaction {
@@ -35,18 +38,19 @@ export default function CashPage() {
   const [summary, setSummary] = useState<CashSummary>({ totalIn: 0, totalOut: 0, balance: 0 });
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Filter state
   const [startDate, setStartDate] = useState(() => {
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    return firstDay.toISOString().slice(0, 10);
+    const today = getServerToday();
+    const firstDay = today.slice(0, 8) + '01';
+    return firstDay;
   });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(() => getServerToday());
 
   // Form state
   const [formData, setFormData] = useState({
-    transactionDate: new Date().toISOString().slice(0, 10),
+    transactionDate: getServerToday(),
     direction: 'masuk' as 'masuk' | 'keluar',
     amount: '',
     description: '',
@@ -108,13 +112,15 @@ export default function CashPage() {
     loadData();
   }, [accessToken]);
 
+  useRefreshOnFocus(loadData);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!accessToken) return;
 
+    setSaving(true);
     try {
       await financeService.createCash({
-        transactionDate: formData.transactionDate,
         direction: formData.direction,
         amount: Number(formData.amount),
         description: formData.description,
@@ -123,7 +129,7 @@ export default function CashPage() {
       toast.success('Transaksi kas berhasil disimpan');
       setDialogOpen(false);
       setFormData({
-        transactionDate: new Date().toISOString().slice(0, 10),
+        transactionDate: getServerToday(),
         direction: 'masuk',
         amount: '',
         description: '',
@@ -132,6 +138,8 @@ export default function CashPage() {
     } catch (error) {
       toast.error('Gagal menyimpan transaksi kas');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -150,7 +158,8 @@ export default function CashPage() {
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan kas..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Kas / Cash Book</h1>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

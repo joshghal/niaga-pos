@@ -14,8 +14,10 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { ScanBarcode } from 'lucide-react';
+import { ScanBarcode, Camera } from 'lucide-react';
 import { productsService, type Product } from '@/services/products.service';
+import { useScanner } from '@/hooks/use-scanner';
+import { CameraScanner } from '@/components/shared/camera-scanner';
 import { toast } from 'sonner';
 
 export default function PosPage() {
@@ -104,13 +106,14 @@ export default function PosPage() {
     const packInfo = product.packQuantity && product.packQuantity > 1
       ? `1 ${product.unit} = ${product.packQuantity} Pcs`
       : undefined;
+    const price = Number(product.sellPrice1) || 0;
     addItem({
       productId: product.id,
       code: product.code,
       name: product.name,
       unit: product.unit,
-      sellPrice: Number(product.sellPrice1),
-      costPrice: Number(product.costPrice),
+      sellPrice: price,
+      costPrice: Number(product.costPrice) || 0,
       stockActual: product.stockActual,
       taxPct: product.taxRate ?? 0,
       qty,
@@ -118,7 +121,7 @@ export default function PosPage() {
     });
   };
 
-  const handleBarcodeScan = async (input: string) => {
+  const handleBarcodeScan = useCallback(async (input: string) => {
     if (!input.trim()) return;
     let barcode = input.trim();
     let qty: number | undefined;
@@ -137,7 +140,13 @@ export default function PosPage() {
       toast.error(`Barang tidak ditemukan: ${barcode}`);
     }
     setBarcodeInput('');
-  };
+  }, [accessToken, handleProductSelect]);
+
+  // Hardware scanner (keyboard wedge) + camera scanner
+  const { cameraOpen, openCamera, closeCamera, handleCameraScan } = useScanner({
+    onScan: handleBarcodeScan,
+    hardware: scannerMode,
+  });
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -154,6 +163,16 @@ export default function PosPage() {
           >
             <ScanBarcode className="h-4 w-4" />
             {scannerMode ? 'Scanner ON' : 'Scanner'}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={openCamera}
+            title="Scan dengan Kamera"
+            className="gap-1.5"
+          >
+            <Camera className="h-4 w-4" />
+            Kamera
           </Button>
           {isAdmin && (
             <div className="flex items-center gap-2">
@@ -209,6 +228,11 @@ export default function PosPage() {
         open={searchOpen}
         onOpenChange={setSearchOpen}
         onSelect={handleProductSelect}
+      />
+      <CameraScanner
+        open={cameraOpen}
+        onScan={handleCameraScan}
+        onClose={closeCamera}
       />
     </div>
   );

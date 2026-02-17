@@ -47,7 +47,7 @@ export class ShipmentsService {
   async create(dto: CreateShipmentDto) {
     return this.prisma.shipment.create({
       data: {
-        shipmentDate: new Date(dto.shipmentDate),
+        shipmentDate: new Date(new Date()),
         shipmentNo: dto.shipmentNo,
         invoiceNumber: dto.invoiceNumber,
       },

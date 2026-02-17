@@ -130,7 +130,7 @@ export class LoyaltyService {
     return this.prisma.$transaction(async (tx) => {
       const referenceNo = await this.generateRedemptionNumber(
         tx,
-        new Date(dto.redemptionDate),
+        new Date(new Date()),
       );
 
       // DEV-FIN-24: Capture balanceBefore/After for the redemption record
@@ -141,7 +141,7 @@ export class LoyaltyService {
         data: {
           referenceNo,
           customerId: dto.customerId,
-          redemptionDate: new Date(dto.redemptionDate),
+          redemptionDate: new Date(new Date()),
           pointsRedeemed: redeemAmount.toNumber(),
           balanceBefore,
           balanceAfter: balanceAfterVal,

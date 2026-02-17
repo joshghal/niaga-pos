@@ -68,7 +68,7 @@ export const financeService = {
   },
 
   async createCash(
-    data: { transactionDate: string; direction: 'masuk' | 'keluar'; amount: number; description: string },
+    data: { direction: 'masuk' | 'keluar'; amount: number; description: string },
     token?: string,
   ): Promise<CashTransaction> {
     const res = await apiClient.post<{ message: string; data: CashTransaction }>('/finance/cash', data, { token });
@@ -94,7 +94,7 @@ export const financeService = {
   },
 
   async createExpense(
-    data: { expenseDate: string; description: string; amount: number; category: string },
+    data: { description: string; amount: number; category: string },
     token?: string,
   ): Promise<Expense> {
     const res = await apiClient.post<{ message: string; data: Expense }>('/finance/expenses', data, { token });
@@ -118,7 +118,7 @@ export const financeService = {
   },
 
   async createCashierDeposit(
-    data: { depositDate: string; amount: number; cashierName?: string },
+    data: { amount: number; cashierName?: string },
     token?: string,
   ): Promise<CashierDeposit> {
     const res = await apiClient.post<{ message: string; data: CashierDeposit }>('/finance/cashier-deposits', data, { token });
@@ -131,7 +131,7 @@ export const financeService = {
   },
 
   async createCustomerDeposit(
-    data: { depositDate: string; customerId: string; creditAmount?: number; debitAmount?: number; source?: string; notes?: string },
+    data: { customerId: string; creditAmount?: number; debitAmount?: number; source?: string; notes?: string },
     token?: string,
   ): Promise<CustomerDeposit> {
     const res = await apiClient.post<{ message: string; data: CustomerDeposit }>('/finance/customer-deposits', data, { token });
@@ -151,7 +151,7 @@ export const financeService = {
   },
 
   async createCommission(
-    data: { paymentDate: string; salesmanId: string; amount: number },
+    data: { salesmanId: string; amount: number },
     token?: string,
   ): Promise<CommissionPayment> {
     const res = await apiClient.post<{ message: string; data: CommissionPayment }>('/finance/commissions', data, { token });

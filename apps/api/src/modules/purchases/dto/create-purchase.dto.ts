@@ -82,9 +82,6 @@ export class CreatePurchaseDto {
   @MaxLength(50)
   invoiceNumber?: string;
 
-  @IsDateString({}, { message: 'Tanggal pembelian harus berupa tanggal valid' })
-  purchaseDate!: string;
-
   @IsString()
   @IsNotEmpty({ message: 'ID supplier tidak boleh kosong' })
   supplierId!: string;

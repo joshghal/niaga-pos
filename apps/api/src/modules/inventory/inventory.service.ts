@@ -71,7 +71,7 @@ export class InventoryService {
       // Generate reference number
       const referenceNo = await this.generateAdjustmentNumber(
         tx,
-        new Date(dto.adjustmentDate),
+        new Date(new Date()),
       );
 
       let stockAfter: Decimal;
@@ -153,7 +153,7 @@ export class InventoryService {
       const adjustment = await tx.stockAdjustment.create({
         data: {
           referenceNo,
-          adjustmentDate: new Date(dto.adjustmentDate),
+          adjustmentDate: new Date(new Date()),
           productId: dto.productId,
           stockBefore: stockBefore.toNumber(),
           stockAfter: stockAfter.toNumber(),
@@ -179,7 +179,7 @@ export class InventoryService {
       if (difference.lt(0) && totalCostConsumed.gt(0) && dto.createExpense !== false) {
         await tx.operationalExpense.create({
           data: {
-            expenseDate: new Date(dto.adjustmentDate),
+            expenseDate: new Date(new Date()),
             description: `Selisih stok (rugi): ${product.code} - ${product.name}, qty: ${difference.abs()}, ref: ${referenceNo}`,
             amount: totalCostConsumed.toDecimalPlaces(2).toNumber(),
             category: 'stock_loss',
@@ -366,7 +366,7 @@ export class InventoryService {
         }
       }
 
-      const transferDate = new Date(dto.transferDate);
+      const transferDate = new Date(new Date());
       const transferNumber = await this.generateTransferNumber(
         tx,
         transferDate,
@@ -790,9 +790,7 @@ export class InventoryService {
   // ====================================================================
 
   async stockOpname(dto: CreateStockOpnameDto, operator: string) {
-    const opnameDate = dto.opnameDate
-      ? new Date(dto.opnameDate)
-      : new Date();
+    const opnameDate = new Date();
 
     if (!dto.items || dto.items.length === 0) {
       throw new BadRequestException('Item stock opname tidak boleh kosong');
@@ -848,7 +846,6 @@ export class InventoryService {
       // Create stock adjustment for decrease
       const adjustment = await this.createStockAdjustment(
         {
-          adjustmentDate: opnameDate.toISOString().slice(0, 10),
           productId: item.productId,
           actualStock: item.physicalCount,
           reason: `Stock opname — selisih: ${variance}`,

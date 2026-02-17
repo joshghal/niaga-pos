@@ -1,10 +1,7 @@
-import { IsDateString, IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { CashDirection } from '@prisma/client';
 
 export class CreateCashTransactionDto {
-  @IsDateString({}, { message: 'Tanggal transaksi tidak valid' })
-  transactionDate!: string;
-
   @IsEnum(CashDirection, { message: 'Arah harus masuk atau keluar' })
   direction!: CashDirection;
 

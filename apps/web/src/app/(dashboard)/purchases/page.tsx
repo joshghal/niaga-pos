@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
 import { purchasesService } from '@/services/purchases.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { suppliersService } from '@/services/suppliers.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Button } from '@/components/ui/button';
@@ -55,7 +56,7 @@ export default function PurchaseListPage() {
     },
   });
 
-  const loadPurchases = useCallback(async () => {
+  const loadData = useCallback(async () => {
     if (!accessToken) return;
     setLoading(true);
     try {
@@ -74,8 +75,10 @@ export default function PurchaseListPage() {
   }, [accessToken, supplierId, dateFrom, dateTo, search]);
 
   useEffect(() => {
-    if (accessToken) loadPurchases();
+    if (accessToken) loadData();
   }, [accessToken]);
+
+  useRefreshOnFocus(loadData);
 
   const fetchSuppliers = useCallback(async (searchText: string) => {
     try {
@@ -109,7 +112,7 @@ export default function PurchaseListPage() {
 
       {/* Filter bar */}
       <div className="flex flex-wrap gap-2 items-end">
-        <div className="w-48">
+        <div className="min-w-[250px] flex-1">
           <Label>Supplier</Label>
           <ComboboxSearch
             placeholder="Semua Supplier"
@@ -134,7 +137,7 @@ export default function PurchaseListPage() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Button onClick={loadPurchases} disabled={loading}>
+        <Button onClick={loadData} disabled={loading}>
           {loading ? 'Memuat...' : 'Cari'}
         </Button>
       </div>

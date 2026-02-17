@@ -81,7 +81,6 @@ export const paymentsService = {
   async payReceivable(
     data: {
       saleHeaderId: string;
-      paymentDate: string;
       amount: number;
       notes?: string;
       paymentMethod?: string;
@@ -133,7 +132,6 @@ export const paymentsService = {
   async payPayable(
     data: {
       purchaseHeaderId: string;
-      paymentDate: string;
       amount: number;
       notes?: string;
       paymentMethod?: string;
@@ -154,7 +152,6 @@ export const paymentsService = {
   // Multi-Invoice Payments
   async payReceivableMulti(
     data: {
-      paymentDate: string;
       paymentMethod?: string;
       bankName?: string;
       allocations: Array<{ saleHeaderId: string; amount: number }>;
@@ -171,7 +168,6 @@ export const paymentsService = {
 
   async payPayableMulti(
     data: {
-      paymentDate: string;
       paymentMethod?: string;
       bankName?: string;
       allocations: Array<{ purchaseHeaderId: string; amount: number }>;
@@ -187,7 +183,7 @@ export const paymentsService = {
   },
 
   async batchSettleReceivables(
-    data: { customerId: string; paymentDate: string },
+    data: { customerId: string },
     token?: string,
   ) {
     const res = await apiClient.post<{ message: string; data: any }>(

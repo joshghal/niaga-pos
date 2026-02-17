@@ -2,9 +2,11 @@
 
 import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { PlusCircle, Check, ChevronsUpDown, Plus, Trash2, X, FolderTree, FileSpreadsheet, Search, Package } from 'lucide-react';
+import { PlusCircle, Check, ChevronsUpDown, Plus, Trash2, X, FolderTree, FileSpreadsheet, Search, Package, Camera } from 'lucide-react';
+import { CameraScanner } from '@/components/shared/camera-scanner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useWindowStore } from '@/hooks/use-window-store';
+import { getServerToday } from '@/lib/server-time';
 import { productsService, Product } from '@/services/products.service';
 import { categoriesService, Category } from '@/services/categories.service';
 import { suppliersService, Supplier } from '@/services/suppliers.service';
@@ -16,9 +18,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { SpreadsheetGrid, type ColDef, type RowData } from '@/components/shared/spreadsheet-grid';
-import { CRUDToolbar, type FormMode } from '@/components/shared/crud-toolbar';
+import { CRUDToolbar, ToolbarButton, type FormMode } from '@/components/shared/crud-toolbar';
 import { getHotkeyMap } from '@/lib/hotkey-config';
-import { useWindowActive } from '@/components/window-manager/window-context';
+import { useWindowActive, useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 const BASE_COLUMNS: ColDef[] = [
   { key: 'code', label: 'Kode Barang', width: 130, frozen: true, readOnly: true, sortable: true },
@@ -101,6 +104,7 @@ function emptyRow(): RowData {
 export default function ProductsPage() {
   const { accessToken } = useAuthStore();
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [rows, setRows] = useState<RowData[]>([]);
   const [page, setPage] = useState(1);
@@ -148,6 +152,7 @@ export default function ProductsPage() {
   const [aliasPanelOpen, setAliasPanelOpen] = useState(false);
   const [aliases, setAliases] = useState<{ id: number; aliasCode: string }[]>([]);
   const [newAlias, setNewAlias] = useState('');
+  const [aliasCameraOpen, setAliasCameraOpen] = useState(false);
   const [aliasLoading, setAliasLoading] = useState(false);
 
   // ── Data loading ────────────────────────────────────────────────────────
@@ -161,6 +166,8 @@ export default function ProductsPage() {
     setHasMore(true);
     loadProducts(1, true);
   };
+
+  useRefreshOnFocus(resetAndLoad);
 
   const loadProducts = async (pageNum = page, reset = false) => {
     if (reset) setLoading(true); else setLoadingMore(true);
@@ -323,6 +330,7 @@ export default function ProductsPage() {
   const cancelEdit = () => {
     if (editingRowId === '__new__') {
       setRows(rows.filter((r) => r._id !== '__new__'));
+      setSelectedRowId(null);
     }
     setEditingRowId(null);
     setEditBuffer(null);
@@ -366,7 +374,7 @@ export default function ProductsPage() {
     }
 
     try {
-      setLoading(true);
+      setSaving(true);
 
       // Resolve supplier ID from code
       let supplierId = editBuffer.supplierId as string;
@@ -436,7 +444,7 @@ export default function ProductsPage() {
     } catch (error: any) {
       toast.error('Gagal menyimpan: ' + error.message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
@@ -719,7 +727,7 @@ export default function ProductsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `data-barang-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `data-barang-${getServerToday()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success('Data barang berhasil di-export');
@@ -750,7 +758,8 @@ export default function ProductsPage() {
     : 'view';
 
   return (
-    <div className="flex h-full flex-col gap-1.5 p-3">
+    <div className="relative flex h-full flex-col gap-1.5 p-3">
+      {saving && <SavingOverlay message="Menyimpan data barang..." />}
       {/* Row 1: CRUD toolbar + right-side options */}
       <div className="flex items-center gap-2 flex-wrap">
         <CRUDToolbar
@@ -765,17 +774,7 @@ export default function ProductsPage() {
           canEdit={!!selectedRowId}
           canDelete={!!selectedRowId}
           extraButtons={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleOpenCategories}
-              disabled={false}
-              className="gap-1.5 text-xs"
-            >
-              <FolderTree className="h-3.5 w-3.5" />
-              Klp Barang
-              <kbd className="ml-1 text-[10px] opacity-60">{hk.export}</kbd>
-            </Button>
+            <ToolbarButton icon={FolderTree} label="Klp Barang" hotkey={hk.export} onClick={handleOpenCategories} />
           }
         />
         <div className="ml-auto flex items-center gap-2">
@@ -938,7 +937,7 @@ export default function ProductsPage() {
 
             {/* Panel footer — add alias input */}
             {selectedRowId && selectedRowId !== '__new__' && (
-              <div className="border-t px-3 py-2">
+              <div className="border-t px-3 py-2 space-y-1.5">
                 <div className="flex gap-1.5">
                   <Input
                     placeholder="Kode barcode alias..."
@@ -950,9 +949,23 @@ export default function ProductsPage() {
                   <Button onClick={addAlias} disabled={aliasLoading || !newAlias.trim()} size="sm" className="h-8">
                     <Plus className="h-4 w-4" />
                   </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2"
+                    onClick={() => setAliasCameraOpen(true)}
+                    title="Scan barcode dengan kamera"
+                  >
+                    <Camera className="h-4 w-4" />
+                  </Button>
                 </div>
               </div>
             )}
+            <CameraScanner
+              open={aliasCameraOpen}
+              onScan={(code) => { setNewAlias(code); setAliasCameraOpen(false); }}
+              onClose={() => setAliasCameraOpen(false)}
+            />
           </div>
         )}
       </div>

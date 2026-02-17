@@ -4,11 +4,13 @@ import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { categoriesService, Category } from '@/services/categories.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 const columns: ColDef[] = [
   { key: 'code', label: 'Kode', width: 130, frozen: true, type: 'text', required: true },
@@ -73,6 +75,7 @@ export default function CategoriesPage() {
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [editBuffer, setEditBuffer] = useState<RowData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
@@ -98,6 +101,8 @@ export default function CategoriesPage() {
   useEffect(() => {
     loadCategories();
   }, [searchValue]);
+
+  useRefreshOnFocus(loadCategories);
 
   // ── CRUD handlers ──
   const handleAdd = () => {
@@ -125,7 +130,7 @@ export default function CategoriesPage() {
       }
     }
     try {
-      setLoading(true);
+      setSaving(true);
       const parentIdVal = editBuffer.parentId ? Number(editBuffer.parentId) : null;
       const dto = {
         code: String(editBuffer.code),
@@ -147,13 +152,14 @@ export default function CategoriesPage() {
     } catch (error: any) {
       toast.error('Gagal menyimpan kelompok barang: ' + error.message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
   const handleCancel = () => {
     if (editingRowId === '__new__') {
       setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+      setSelectedRowId(null);
     }
     setEditingRowId(null);
     setEditBuffer(null);
@@ -224,7 +230,8 @@ export default function CategoriesPage() {
   const selectedRow = rows.find((r) => r._id === selectedRowId);
 
   return (
-    <div className="flex h-full flex-col gap-1.5 p-3">
+    <div className="relative flex h-full flex-col gap-1.5 p-3">
+      {saving && <SavingOverlay message="Menyimpan data kelompok..." />}
       <CRUDToolbar
         mode={mode}
         onAdd={handleAdd}

@@ -1,8 +1,11 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/hooks/use-auth';
 import { productsService } from '@/services/products.service';
+import { useScanner } from '@/hooks/use-scanner';
+import { CameraScanner } from '@/components/shared/camera-scanner';
+import { Camera } from 'lucide-react';
 
 interface ProductInfo {
   code: string;
@@ -48,13 +51,14 @@ export default function PriceCheckPage() {
     return () => document.removeEventListener('keydown', handler);
   }, [product]);
 
-  const handleSearch = async () => {
-    if (!barcode.trim() || !accessToken) return;
+  const handleSearch = useCallback(async (code?: string) => {
+    const query = (code ?? barcode).trim();
+    if (!query || !accessToken) return;
     setLoading(true);
+    setBarcode(query);
     try {
-      // Search by code or barcode
       const res = await productsService.getProducts(
-        { search: barcode.trim(), limit: 1 },
+        { search: query, limit: 1 },
         accessToken
       );
       if ((res?.data ?? []).length > 0) {
@@ -74,13 +78,18 @@ export default function PriceCheckPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [barcode, accessToken]);
+
+  const { cameraOpen, openCamera, closeCamera, handleCameraScan } = useScanner({
+    onScan: (code) => handleSearch(code),
+    hardware: true, // Price check page benefits from hardware scanner
+  });
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-8 p-8 bg-white">
       <h1 className="text-3xl font-bold">Cek Harga</h1>
 
-      <div className="w-full max-w-md">
+      <div className="w-full max-w-md flex gap-2">
         <input
           ref={inputRef}
           type="text"
@@ -88,9 +97,16 @@ export default function PriceCheckPage() {
           onChange={(e) => setBarcode(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
           placeholder="Scan barcode atau ketik kode barang..."
-          className="w-full rounded-lg border-2 border-gray-300 px-6 py-4 text-2xl text-center focus:border-blue-500 focus:outline-none"
+          className="flex-1 rounded-lg border-2 border-gray-300 px-6 py-4 text-2xl text-center focus:border-blue-500 focus:outline-none"
           autoFocus
         />
+        <button
+          onClick={openCamera}
+          className="shrink-0 rounded-lg border-2 border-gray-300 px-4 py-4 text-gray-600 hover:bg-gray-50 hover:border-blue-400 transition-colors"
+          title="Scan dengan Kamera"
+        >
+          <Camera className="h-8 w-8" />
+        </button>
       </div>
 
       {loading && <p className="text-xl text-gray-500">Mencari...</p>}
@@ -131,6 +147,8 @@ export default function PriceCheckPage() {
       {!product && !loading && barcode && (
         <p className="text-xl text-red-500">Barang tidak ditemukan</p>
       )}
+
+      <CameraScanner open={cameraOpen} onScan={handleCameraScan} onClose={closeCamera} />
     </div>
   );
 }

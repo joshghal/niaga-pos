@@ -125,7 +125,7 @@ function DefaultCell({
         onChange={(e) => onUpdate(col.key, e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') onSave();
-          if (e.key === 'Escape') onCancel();
+          if (e.key === 'Escape') { e.stopPropagation(); onCancel(); }
         }}
       />
     );
@@ -139,7 +139,7 @@ function DefaultCell({
       onChange={(e) => onUpdate(col.key, e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onSave();
-        if (e.key === 'Escape') onCancel();
+        if (e.key === 'Escape') { e.stopPropagation(); onCancel(); }
       }}
     />
   );

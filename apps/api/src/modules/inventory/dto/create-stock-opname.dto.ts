@@ -1,9 +1,7 @@
 import {
   IsArray,
-  IsDateString,
   IsNotEmpty,
   IsNumber,
-  IsOptional,
   IsString,
   ValidateNested,
 } from 'class-validator';
@@ -19,10 +17,6 @@ export class StockOpnameItemDto {
 }
 
 export class CreateStockOpnameDto {
-  @IsOptional()
-  @IsDateString()
-  opnameDate?: string;
-
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => StockOpnameItemDto)

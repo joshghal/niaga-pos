@@ -6,7 +6,6 @@ export interface CreateSalePayload {
   paymentType?: string;
   downPayment?: number;
   taxRate?: number;
-  saleDate?: string;
   dueDate?: string;
   totalPaid?: number;
   notes?: string;

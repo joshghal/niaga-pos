@@ -5,11 +5,14 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 
 interface Expense {
@@ -25,18 +28,19 @@ export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Filter state
   const [startDate, setStartDate] = useState(() => {
-    const today = new Date();
-    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-    return firstDay.toISOString().slice(0, 10);
+    const today = getServerToday();
+    const firstDay = today.slice(0, 8) + '01';
+    return firstDay;
   });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(() => getServerToday());
 
   // Form state
   const [formData, setFormData] = useState({
-    expenseDate: new Date().toISOString().slice(0, 10),
+    expenseDate: getServerToday(),
     description: '',
     amount: '',
     category: '',
@@ -82,9 +86,11 @@ export default function ExpensesPage() {
     loadData();
   }, [accessToken]);
 
+  useRefreshOnFocus(loadData);
+
   const handleAdd = () => {
     setFormData({
-      expenseDate: new Date().toISOString().slice(0, 10),
+      expenseDate: getServerToday(),
       description: '',
       amount: '',
       category: '',
@@ -96,9 +102,9 @@ export default function ExpensesPage() {
     e.preventDefault();
     if (!accessToken) return;
 
+    setSaving(true);
     try {
       await financeService.createExpense({
-        expenseDate: formData.expenseDate,
         description: formData.description,
         amount: Number(formData.amount),
         category: formData.category,
@@ -110,6 +116,8 @@ export default function ExpensesPage() {
     } catch (error) {
       toast.error('Gagal menyimpan biaya');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -128,7 +136,8 @@ export default function ExpensesPage() {
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan biaya..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Biaya Operasional / Expenses</h1>
       </div>

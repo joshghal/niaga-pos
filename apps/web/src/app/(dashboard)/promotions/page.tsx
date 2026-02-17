@@ -3,7 +3,9 @@
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { promotionsService, Promotion } from '@/services/promotions.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { CRUDToolbar, FormMode } from '@/components/shared/crud-toolbar';
 import { SpreadsheetGrid, ColDef, RowData } from '@/components/shared/spreadsheet-grid';
 import { Input } from '@/components/ui/input';
@@ -15,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '@/components/ui/button';
 import { useGridHotkeys } from '@/hooks/use-grid-hotkeys';
 import { Search } from 'lucide-react';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 // ── Column definitions ────────────────────────────────────────────────────────
 const COLUMNS: ColDef[] = [
@@ -68,6 +71,7 @@ export default function PromotionsPage() {
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchValue, setSearchValue] = useState('');
 
@@ -144,6 +148,8 @@ export default function PromotionsPage() {
     loadPromotions(1);
   }, [loadPromotions]);
 
+  useRefreshOnFocus(() => loadPromotions(1));
+
   const loadMore = useCallback(() => {
     if (!loadingMore && hasMore) {
       loadPromotions(page + 1, true);
@@ -152,7 +158,7 @@ export default function PromotionsPage() {
 
   // ── CRUD handlers ─────────────────────────────────────────────────────────
   const handleAdd = useCallback(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getServerToday();
     const newRow: RowData = {
       _id: '__new__',
       _selected: false,
@@ -185,6 +191,7 @@ export default function PromotionsPage() {
   const handleCancel = useCallback(() => {
     if (editingRowId === '__new__') {
       setRows((prev) => prev.filter((r) => r._id !== '__new__'));
+      setSelectedRowId(null);
     }
     setEditingRowId(null);
     setEditBuffer(null);
@@ -218,7 +225,7 @@ export default function PromotionsPage() {
     }
 
     try {
-      setLoading(true);
+      setSaving(true);
       if (editingRowId === '__new__') {
         await promotionsService.createPromotion(payload, accessToken || undefined);
         toast.success('Promosi berhasil ditambahkan');
@@ -233,7 +240,7 @@ export default function PromotionsPage() {
     } catch (error: any) {
       toast.error('Gagal menyimpan promosi: ' + error.message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }, [editBuffer, editingRowId, accessToken, loadPromotions]);
 

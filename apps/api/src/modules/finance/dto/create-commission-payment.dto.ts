@@ -1,9 +1,6 @@
-import { IsBoolean, IsDateString, IsNumber, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsBoolean, IsNumber, IsOptional, IsUUID, Min } from 'class-validator';
 
 export class CreateCommissionPaymentDto {
-  @IsDateString({}, { message: 'Tanggal pembayaran tidak valid' })
-  paymentDate!: string;
-
   @IsUUID('4', { message: 'ID salesman tidak valid' })
   salesmanId!: string;
 

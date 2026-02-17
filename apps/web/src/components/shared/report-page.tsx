@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { DataTable } from './data-table';
 
 function exportToCsv<T>(data: T[], columns: ColumnDef<T, unknown>[], filename: string) {
@@ -73,7 +75,7 @@ export function ReportPage<T>({
   const accessToken = useAuthStore((s) => s.accessToken);
 
   // Default date range: first of current month to today
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getServerToday();
   const firstOfMonth = today.slice(0, 8) + '01';
 
   const [dateFrom, setDateFrom] = useState(firstOfMonth);
@@ -93,6 +95,9 @@ export function ReportPage<T>({
       setLoading(false);
     }
   }, [accessToken, dateFrom, dateTo, fetchFn]);
+
+  // Refresh data when window regains focus
+  useRefreshOnFocus(handleSearch);
 
   const totals = grandTotal ? grandTotal(data) : null;
 

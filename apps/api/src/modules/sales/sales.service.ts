@@ -181,7 +181,7 @@ export class SalesService {
       }
     }
 
-    const saleDate = new Date(dto.saleDate);
+    const saleDate = new Date();
 
     // P1-19: Date backdating validation
     const maxBackdateDays = Number(await this.settingsService.getValue('max_backdate_days', '3650'));
@@ -1014,7 +1014,7 @@ export class SalesService {
     }
 
     // Validate backdate
-    const saleDate = new Date(dto.saleDate);
+    const saleDate = new Date();
     const maxBackdateDays = Number(await this.settingsService.getValue('max_backdate_days', '3650'));
     const todayDate = new Date();
     todayDate.setHours(0, 0, 0, 0);

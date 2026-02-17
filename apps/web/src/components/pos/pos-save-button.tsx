@@ -7,6 +7,7 @@ import { usePosStore, type PosItem } from '@/hooks/use-pos-store';
 import { useAuthStore } from '@/hooks/use-auth';
 import { salesService, type CreateSalePayload } from '@/services/sales.service';
 import { settingsService } from '@/services/settings.service';
+import { getServerNow } from '@/lib/server-time';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -148,7 +149,7 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
     if (paymentType === PaymentType.KREDIT) {
       // Auto-set dueDate to today + 30 days if not set
       if (!dueDate) {
-        const defaultDueDate = new Date();
+        const defaultDueDate = getServerNow();
         defaultDueDate.setDate(defaultDueDate.getDate() + 30);
         usePosStore.getState().setDueDate(defaultDueDate.toISOString().slice(0, 10));
       }
@@ -176,7 +177,6 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
         dueDate: isKredit ? (dueDate || usePosStore.getState().dueDate) : undefined,
         totalPaid: !isKredit ? paidAmount : undefined,
         taxRate,
-        saleDate,
         notes,
         cardNumber,
         bankName,

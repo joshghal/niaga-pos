@@ -31,14 +31,14 @@ export class FinanceService {
   async createCashTransaction(dto: CreateCashTransactionDto, operator: string) {
     const code = await this.generateCashCode(
       this.prisma,
-      new Date(dto.transactionDate),
+      new Date(new Date()),
       dto.direction,
     );
 
     const transaction = await this.prisma.cashTransaction.create({
       data: {
         transactionCode: code,
-        transactionDate: new Date(dto.transactionDate),
+        transactionDate: new Date(new Date()),
         direction: dto.direction,
         amount: dto.amount,
         description: dto.description ?? null,
@@ -222,7 +222,7 @@ export class FinanceService {
     return this.prisma.$transaction(async (tx) => {
       const expense = await tx.operationalExpense.create({
         data: {
-          expenseDate: new Date(dto.expenseDate),
+          expenseDate: new Date(new Date()),
           description: dto.description,
           amount: dto.amount,
           category: dto.category ?? null,
@@ -235,7 +235,7 @@ export class FinanceService {
       // VB6: When "Kas" checkbox is checked, also insert a Kas Keluar entry
       if (dto.createKasEntry) {
         await this.createCashEntryInTx(tx, {
-          date: new Date(dto.expenseDate),
+          date: new Date(new Date()),
           direction: 'keluar',
           amount: dto.amount,
           description: `Biaya operasional: ${dto.description}`,
@@ -322,13 +322,13 @@ export class FinanceService {
 
   async createCashierDeposit(dto: CreateCashierDepositDto, operator: string) {
     const referenceNo = await this.generateDepositNumber(
-      new Date(dto.depositDate),
+      new Date(new Date()),
     );
 
     return this.prisma.cashierDeposit.create({
       data: {
         referenceNo,
-        depositDate: new Date(dto.depositDate),
+        depositDate: new Date(new Date()),
         amount: dto.amount,
         operator,
         cashierName: dto.cashierName ?? null,
@@ -413,7 +413,7 @@ export class FinanceService {
     }
 
     const receiptNumber = await this.generateCustomerDepositNumber(
-      new Date(dto.depositDate),
+      new Date(new Date()),
     );
 
     // DEV-FIN-11: Wrap in transaction for atomic kas entry — VB6: FrmDeposit.frm:406-426
@@ -421,7 +421,7 @@ export class FinanceService {
       const deposit = await tx.customerDeposit.create({
         data: {
           receiptNumber,
-          depositDate: new Date(dto.depositDate),
+          depositDate: new Date(new Date()),
           customerId: dto.customerId,
           creditAmount: creditAmount.toNumber(),
           debitAmount: debitAmount.toNumber(),
@@ -438,7 +438,7 @@ export class FinanceService {
       if (dto.createKasEntry === true) {
         if (creditAmount.gt(0)) {
           await this.createCashEntryInTx(tx, {
-            date: new Date(dto.depositDate),
+            date: new Date(new Date()),
             direction: 'masuk',
             amount: creditAmount.toNumber(),
             description: `Deposit pelanggan ${deposit.customer.name} - ${receiptNumber}`,
@@ -449,7 +449,7 @@ export class FinanceService {
         }
         if (debitAmount.gt(0)) {
           await this.createCashEntryInTx(tx, {
-            date: new Date(dto.depositDate),
+            date: new Date(new Date()),
             direction: 'keluar',
             amount: debitAmount.toNumber(),
             description: `Penarikan deposit ${deposit.customer.name} - ${receiptNumber}`,
@@ -583,13 +583,13 @@ export class FinanceService {
       }
 
       // DEV-P0-04: Auto-generate KS- reference number
-      const referenceNo = await this.generateCommissionNumber(tx, new Date(dto.paymentDate));
+      const referenceNo = await this.generateCommissionNumber(tx, new Date(new Date()));
 
       // 1. Create CommissionPayment record
       const payment = await tx.commissionPayment.create({
         data: {
           referenceNo,
-          paymentDate: new Date(dto.paymentDate),
+          paymentDate: new Date(new Date()),
           salesmanId: dto.salesmanId,
           saleHeaderId: dto.saleHeaderId ?? null,
           amount: dto.amount,
@@ -603,7 +603,7 @@ export class FinanceService {
       // 2. VB6: ALWAYS create a Biaya Operasional record
       const expense = await tx.operationalExpense.create({
         data: {
-          expenseDate: new Date(dto.paymentDate),
+          expenseDate: new Date(new Date()),
           description: `Komisi sales ${salesman.name}`,
           amount: dto.amount,
           category: 'komisi',
@@ -614,7 +614,7 @@ export class FinanceService {
       // 3. DEV-FIN-21: VB6 default is unchecked — opt-in, not opt-out
       if (dto.createKasEntry === true) {
         await this.createCashEntryInTx(tx, {
-          date: new Date(dto.paymentDate),
+          date: new Date(new Date()),
           direction: 'keluar',
           amount: dto.amount,
           description: `Komisi sales ${salesman.name}`,

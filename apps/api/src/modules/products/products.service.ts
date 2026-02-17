@@ -37,8 +37,10 @@ export class ProductsService {
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    // Build where clause
-    const where: Prisma.ProductWhereInput = {};
+    // Build where clause — default to active products only
+    const where: Prisma.ProductWhereInput = {
+      isActive: query.isActive !== undefined ? query.isActive : true,
+    };
 
     // Search by name or code (case-insensitive)
     if (query.search) {
@@ -52,11 +54,6 @@ export class ProductsService {
     // Filter by category
     if (query.categoryId !== undefined) {
       where.categoryId = query.categoryId;
-    }
-
-    // Filter by active status
-    if (query.isActive !== undefined) {
-      where.isActive = query.isActive;
     }
 
     // Build orderBy
@@ -83,10 +80,11 @@ export class ProductsService {
       this.prisma.product.count({ where }),
     ]);
 
-    // DEV-PROD-05: Strip cost/margin fields for non-admin users
+    // Flatten prices[] → sellPrice1-4, then strip cost fields for non-admin
+    const mapped = data.map((p) => this.flattenPrices(p));
     const strippedData = this.isAdminRole(userRole)
-      ? data
-      : data.map((p) => this.stripProductCostFields(p));
+      ? mapped
+      : mapped.map((p) => this.stripProductCostFields(p));
 
     return {
       data: strippedData,
@@ -117,12 +115,14 @@ export class ProductsService {
       throw new NotFoundException(`Barang dengan ID ${id} tidak ditemukan`);
     }
 
+    const flat = this.flattenPrices(product);
+
     // DEV-PROD-05: Strip cost/margin fields for non-admin users
     if (!this.isAdminRole(userRole)) {
-      return this.stripProductCostFields(product);
+      return this.stripProductCostFields(flat);
     }
 
-    return product;
+    return flat;
   }
 
   // ====================================================================
@@ -144,7 +144,7 @@ export class ProductsService {
     });
 
     if (product) {
-      return product;
+      return this.flattenPrices(product);
     }
 
     // 2. Try alias lookup
@@ -162,7 +162,7 @@ export class ProductsService {
     });
 
     if (alias && alias.product.isActive) {
-      return alias.product;
+      return this.flattenPrices(alias.product);
     }
 
     // 3. Try code match
@@ -179,7 +179,7 @@ export class ProductsService {
     });
 
     if (product) {
-      return product;
+      return this.flattenPrices(product);
     }
 
     // 4. Try last 4 digits of barcode/code (VB6: scanner partial match)
@@ -199,7 +199,7 @@ export class ProductsService {
           aliases: true,
         },
       });
-      if (product) return product;
+      if (product) return this.flattenPrices(product);
     }
 
     // 5. EAN13 barcode: trim check digit and retry (VB6: FrmPenjualan scanner handler)
@@ -219,7 +219,7 @@ export class ProductsService {
           aliases: true,
         },
       });
-      if (product) return product;
+      if (product) return this.flattenPrices(product);
     }
 
     throw new NotFoundException(
@@ -757,5 +757,18 @@ export class ProductsService {
   private stripProductCostFields(product: any): any {
     const { purchasePrice, costPrice, margin, ...rest } = product;
     return rest;
+  }
+
+  /** Flatten prices[] into sellPrice1-4 fields (VB6 Harga_Jual pattern). */
+  private flattenPrices(product: any): any {
+    if (!product?.prices) return product;
+    const prices: any[] = product.prices;
+    return {
+      ...product,
+      sellPrice1: prices.find((p: any) => p.priceLevel === 1)?.sellPrice ?? '0',
+      sellPrice2: prices.find((p: any) => p.priceLevel === 2)?.sellPrice ?? '0',
+      sellPrice3: prices.find((p: any) => p.priceLevel === 3)?.sellPrice ?? '0',
+      sellPrice4: prices.find((p: any) => p.priceLevel === 4)?.sellPrice ?? '0',
+    };
   }
 }

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import Decimal from 'decimal.js';
 import { PaymentType } from '@kompres/shared';
 import { toast } from 'sonner';
+import { getServerToday } from '@/lib/server-time';
 
 export interface PosItem {
   productId: string;
@@ -98,7 +99,7 @@ const initialState = {
   salesmanName: '',
   taxRate: 0,
   downPayment: 0,
-  saleDate: new Date().toISOString().slice(0, 10),
+  saleDate: getServerToday(),
   dueDate: '',
   notes: '',
   cardNumber: '',
@@ -238,5 +239,5 @@ export const usePosStore = create<PosState>((set, get) => ({
     return pointsRedeemed > 0 ? Math.max(0, new Decimal(total).minus(pointsRedeemed).toNumber()) : total;
   },
 
-  clear: () => set({ ...initialState, saleDate: new Date().toISOString().slice(0, 10) }),
+  clear: () => set({ ...initialState, saleDate: getServerToday() }),
 }));

@@ -3,14 +3,10 @@ import {
   IsNotEmpty,
   IsNumber,
   IsBoolean,
-  IsDateString,
   IsOptional,
 } from 'class-validator';
 
 export class CreateStockAdjustmentDto {
-  @IsDateString({}, { message: 'Tanggal penyesuaian harus berupa tanggal valid' })
-  adjustmentDate!: string;
-
   @IsString()
   @IsNotEmpty({ message: 'ID produk tidak boleh kosong' })
   productId!: string;

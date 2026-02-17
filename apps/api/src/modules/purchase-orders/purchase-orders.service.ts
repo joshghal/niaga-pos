@@ -117,7 +117,7 @@ export class PurchaseOrdersService {
     return this.prisma.purchaseOrder.create({
       data: {
         orderNumber,
-        orderDate: new Date(dto.orderDate),
+        orderDate: new Date(new Date()),
         supplierId: dto.supplierId,
         notes: dto.notes,
         operator,

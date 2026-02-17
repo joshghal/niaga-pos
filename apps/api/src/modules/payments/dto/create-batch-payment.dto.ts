@@ -1,4 +1,4 @@
-import { IsDateString, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsOptional, IsString, IsUUID } from 'class-validator';
 
 // VB6: FrmPiutang.frm Lunas_Click() — force-settles ALL old invoices
 // (before current month) regardless of payment amount.
@@ -6,9 +6,6 @@ import { IsDateString, IsOptional, IsString, IsUUID } from 'class-validator';
 export class CreateBatchPaymentDto {
   @IsUUID('4', { message: 'ID pelanggan tidak valid' })
   customerId!: string;
-
-  @IsDateString({}, { message: 'Tanggal pembayaran tidak valid' })
-  paymentDate!: string;
 
   @IsOptional()
   @IsString()

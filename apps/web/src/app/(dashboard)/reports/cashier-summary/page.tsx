@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { reportsService, type CashierSummaryData } from '@/services/reports.service';
 
 const fmt = (v: number) => 'Rp ' + Number(v).toLocaleString('id-ID');
@@ -22,7 +23,7 @@ const defaultSummary: CashierSummaryData = {
 
 export default function CashierSummaryPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getServerToday();
   const [date, setDate] = useState(today);
   const [data, setData] = useState<CashierSummaryData | null>(null);
   const [loading, setLoading] = useState(false);

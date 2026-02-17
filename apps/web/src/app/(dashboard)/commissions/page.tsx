@@ -5,12 +5,15 @@ import { ColumnDef } from '@tanstack/react-table';
 import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { DataTable } from '@/components/shared/data-table';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 import { salesmanService } from '@/services/salesman.service';
 
@@ -27,10 +30,11 @@ export default function CommissionsPage() {
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Form state
   const [formData, setFormData] = useState({
-    paymentDate: new Date().toISOString().slice(0, 10),
+    paymentDate: getServerToday(),
     salesmanId: '',
     amount: '',
   });
@@ -76,6 +80,8 @@ export default function CommissionsPage() {
     loadData();
   }, [accessToken]);
 
+  useRefreshOnFocus(loadData);
+
   const fetchSalesman = async (search: string) => {
     if (!accessToken) return [];
     try {
@@ -92,7 +98,7 @@ export default function CommissionsPage() {
 
   const handleAdd = () => {
     setFormData({
-      paymentDate: new Date().toISOString().slice(0, 10),
+      paymentDate: getServerToday(),
       salesmanId: '',
       amount: '',
     });
@@ -103,9 +109,9 @@ export default function CommissionsPage() {
     e.preventDefault();
     if (!accessToken) return;
 
+    setSaving(true);
     try {
       await financeService.createCommission({
-        paymentDate: formData.paymentDate,
         salesmanId: formData.salesmanId,
         amount: Number(formData.amount),
       }, accessToken || undefined);
@@ -116,11 +122,14 @@ export default function CommissionsPage() {
     } catch (error) {
       toast.error('Gagal menyimpan komisi');
       console.error(error);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="relative p-6 space-y-4">
+      {saving && <SavingOverlay message="Menyimpan komisi..." />}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Komisi Salesman / Commission Payments</h1>
       </div>

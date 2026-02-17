@@ -47,13 +47,14 @@ export function PosGrid() {
       const packInfo = product.packQuantity && product.packQuantity > 1
         ? `1 ${product.unit} = ${product.packQuantity} Pcs`
         : undefined;
+      const price = Number(product.sellPrice1) || 0;
       addItem({
         productId: product.id,
         code: product.code,
         name: product.name,
         unit: product.unit,
-        sellPrice: Number(product.sellPrice1),
-        costPrice: Number(product.costPrice),
+        sellPrice: price,
+        costPrice: Number(product.costPrice) || 0,
         stockActual: product.stockActual,
         qty,
         taxPct: product.taxRate ?? 0,

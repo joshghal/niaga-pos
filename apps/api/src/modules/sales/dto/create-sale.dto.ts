@@ -51,12 +51,6 @@ export class SaleItemDto {
 }
 
 export class CreateSaleDto {
-  @IsDateString(
-    {},
-    { message: 'Tanggal penjualan harus berupa tanggal valid' },
-  )
-  saleDate!: string;
-
   @IsEnum(PaymentType, {
     message:
       'Tipe pembayaran harus tunai, kredit, credit_card, debit_card, atau transfer',

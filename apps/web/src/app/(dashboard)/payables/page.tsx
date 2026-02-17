@@ -4,7 +4,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { paymentsService, type OutstandingInvoice } from '@/services/payments.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { suppliersService } from '@/services/suppliers.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Button } from '@/components/ui/button';
@@ -19,6 +21,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 export default function PayablesPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -27,7 +30,7 @@ export default function PayablesPage() {
   const [loading, setLoading] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<OutstandingInvoice | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [paymentDate, setPaymentDate] = useState(getServerToday());
   const [paymentNotes, setPaymentNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('tunai');
   const [bankName, setBankName] = useState('');
@@ -36,18 +39,13 @@ export default function PayablesPage() {
   const [saving, setSaving] = useState(false);
   const [multiPayOpen, setMultiPayOpen] = useState(false);
   const [multiAllocations, setMultiAllocations] = useState<Record<string, number>>({});
-  const [multiPaymentDate, setMultiPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [multiPaymentDate, setMultiPaymentDate] = useState(getServerToday());
   const [multiPaymentMethod, setMultiPaymentMethod] = useState('tunai');
 
   useHotkeys({
     f7: () => toast.info('Cetak belum tersedia'),
     escape: () => selectedInvoice ? closePaymentDialog() : false,
   });
-
-  useEffect(() => {
-    if (!accessToken) return;
-    loadInvoices();
-  }, [accessToken, supplierId]);
 
   const loadInvoices = async () => {
     setLoading(true);
@@ -64,6 +62,13 @@ export default function PayablesPage() {
     }
   };
 
+  useEffect(() => {
+    if (!accessToken) return;
+    loadInvoices();
+  }, [accessToken, supplierId]);
+
+  useRefreshOnFocus(loadInvoices);
+
   const fetchSuppliers = useCallback(async (search: string) => {
     try {
       const res = await suppliersService.getSuppliers({ search, limit: 20 }, accessToken || '');
@@ -79,7 +84,7 @@ export default function PayablesPage() {
   const openPaymentDialog = (invoice: OutstandingInvoice) => {
     setSelectedInvoice(invoice);
     setPaymentAmount(Number(invoice.remaining).toFixed(0));
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(getServerToday());
     setPaymentNotes('');
     setPaymentMethod('tunai');
     setBankName('');
@@ -113,7 +118,6 @@ export default function PayablesPage() {
       const result = await paymentsService.payPayable(
         {
           purchaseHeaderId: selectedInvoice.id,
-          paymentDate,
           amount,
           notes: paymentNotes || undefined,
           paymentMethod: paymentMethod || undefined,
@@ -149,7 +153,7 @@ export default function PayablesPage() {
     setSaving(true);
     try {
       await paymentsService.payPayableMulti(
-        { paymentDate: multiPaymentDate, paymentMethod: multiPaymentMethod, allocations },
+        { paymentMethod: multiPaymentMethod, allocations },
         accessToken,
       );
       toast.success('Pembayaran multi-faktur berhasil');
@@ -193,7 +197,8 @@ export default function PayablesPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="relative flex h-full flex-col gap-4 p-4">
+      {saving && <SavingOverlay message="Menyimpan pembayaran..." />}
       <h1 className="text-xl font-bold">Hutang (Accounts Payable)</h1>
 
       {/* Filter */}

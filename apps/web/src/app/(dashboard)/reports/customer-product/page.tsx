@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuthStore } from '@/hooks/use-auth';
+import { getServerToday } from '@/lib/server-time';
 import { reportsService, type CustomerProductRow } from '@/services/reports.service';
 
 const fmt = (v: number) => 'Rp ' + Number(v).toLocaleString('id-ID');
@@ -13,7 +14,7 @@ const fmt = (v: number) => 'Rp ' + Number(v).toLocaleString('id-ID');
 export default function CustomerProductPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getServerToday();
   const firstOfMonth = today.slice(0, 8) + '01';
 
   const [dateFrom, setDateFrom] = useState(firstOfMonth);

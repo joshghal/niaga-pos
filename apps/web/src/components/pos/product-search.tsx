@@ -97,7 +97,7 @@ export function ProductSearch({ open, onOpenChange, onSelect }: ProductSearchPro
                     <TableCell>{p.unit}</TableCell>
                     <TableCell className="text-right">{p.stockActual}</TableCell>
                     <TableCell className="text-right font-mono">
-                      {new Intl.NumberFormat('id-ID').format(Number(p.sellPrice1))}
+                      {new Intl.NumberFormat('id-ID').format(Number(p.sellPrice1) || 0)}
                     </TableCell>
                   </TableRow>
                 ))}

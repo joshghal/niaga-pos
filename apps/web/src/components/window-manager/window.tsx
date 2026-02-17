@@ -1,22 +1,40 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, Minus, Pin, PinOff, Maximize2, Minimize2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useWindowStore, type WindowDef } from '@/hooks/use-window-store';
+import { useWindowStore } from '@/hooks/use-window-store';
 import { routeRegistry } from './registry';
-import { WindowContainerContext, WindowActiveContext } from './window-context';
+import { WindowContainerContext, WindowActiveContext, WindowIdContext } from './window-context';
 
 interface WindowProps {
-  window: WindowDef;
+  id: string;
   canvasBounds: { width: number; height: number };
 }
 
-export function Window({ window: win, canvasBounds }: WindowProps) {
-  const { closeWindow, focusWindow, togglePin, minimizeWindow, maximizeWindow, moveWindow, activeWindowId } = useWindowStore();
+/**
+ * Each Window reads its OWN data from the store via selectors.
+ * This means:
+ * - Moving window A does NOT re-render windows B, C, D
+ * - Focusing window B only re-renders B (isActive true→true is same) and the previously active window
+ * - Canvas never re-renders for position/focus changes, only for add/remove/minimize
+ */
+export const Window = memo(function Window({ id, canvasBounds }: WindowProps) {
+  // Read own data — only re-renders when THIS window's data changes (reference equality)
+  const win = useWindowStore((s) => s.windows.find((w) => w.id === id));
+  // Derived boolean — only re-renders when this specific window's active state flips
+  const isActive = useWindowStore((s) => s.activeWindowId === id);
+
+  const closeWindow = useWindowStore((s) => s.closeWindow);
+  const focusWindow = useWindowStore((s) => s.focusWindow);
+  const togglePin = useWindowStore((s) => s.togglePin);
+  const minimizeWindow = useWindowStore((s) => s.minimizeWindow);
+  const maximizeWindow = useWindowStore((s) => s.maximizeWindow);
+  const moveWindow = useWindowStore((s) => s.moveWindow);
+
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; startPosX: number; startPosY: number } | null>(null);
-  const isActive = activeWindowId === win.id;
+  const rafRef = useRef<number>(0);
 
   // Esc closes this window (deferred so CRUDToolbar / Radix can preventDefault first)
   useEffect(() => {
@@ -25,28 +43,32 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
       if (e.key !== 'Escape') return;
       t = setTimeout(() => {
         if (e.defaultPrevented) return;
-        // Read latest active window from store (avoids stale closure)
-        if (useWindowStore.getState().activeWindowId !== win.id) return;
-        closeWindow(win.id);
+        if (useWindowStore.getState().activeWindowId !== id) return;
+        closeWindow(id);
       }, 0);
     };
     window.addEventListener('keydown', handler);
     return () => { window.removeEventListener('keydown', handler); clearTimeout(t); };
-  }, [win.id, closeWindow]);
+  }, [id, closeWindow]);
 
   // Clamp position so at least 100px visible
   const clampPosition = useCallback(
     (x: number, y: number) => ({
-      x: Math.max(-win.size.width + 100, Math.min(x, canvasBounds.width - 100)),
+      x: Math.max(-(win?.size.width ?? 900) + 100, Math.min(x, canvasBounds.width - 100)),
       y: Math.max(0, Math.min(y, canvasBounds.height - 60)),
     }),
-    [win.size.width, canvasBounds.width, canvasBounds.height],
+    [win?.size.width, canvasBounds.width, canvasBounds.height],
   );
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (!win) return;
       e.preventDefault();
-      focusWindow(win.id);
+      focusWindow(id);
+
+      const el = containerEl;
+      if (!el) return;
+
       dragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
@@ -54,19 +76,31 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
         startPosY: win.position.y,
       };
 
+      el.style.willChange = 'transform';
+      let lastPos = { x: win.position.x, y: win.position.y };
+
       const handleMouseMove = (ev: MouseEvent) => {
         if (!dragRef.current) return;
-        const dx = ev.clientX - dragRef.current.startX;
-        const dy = ev.clientY - dragRef.current.startY;
-        const newPos = clampPosition(
-          dragRef.current.startPosX + dx,
-          dragRef.current.startPosY + dy,
-        );
-        moveWindow(win.id, newPos);
+        if (rafRef.current) cancelAnimationFrame(rafRef.current);
+
+        rafRef.current = requestAnimationFrame(() => {
+          if (!dragRef.current) return;
+          const dx = ev.clientX - dragRef.current.startX;
+          const dy = ev.clientY - dragRef.current.startY;
+          const newPos = clampPosition(
+            dragRef.current.startPosX + dx,
+            dragRef.current.startPosY + dy,
+          );
+          el.style.transform = `translate(${newPos.x}px, ${newPos.y}px)`;
+          lastPos = newPos;
+        });
       };
 
       const handleMouseUp = () => {
+        if (rafRef.current) cancelAnimationFrame(rafRef.current);
         dragRef.current = null;
+        el.style.willChange = '';
+        moveWindow(id, lastPos);
         document.removeEventListener('mousemove', handleMouseMove);
         document.removeEventListener('mouseup', handleMouseUp);
       };
@@ -74,31 +108,36 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
       document.addEventListener('mousemove', handleMouseMove);
       document.addEventListener('mouseup', handleMouseUp);
     },
-    [win.id, win.position, focusWindow, moveWindow, clampPosition],
+    [id, win?.position.x, win?.position.y, containerEl, focusWindow, moveWindow, clampPosition],
   );
 
   const handleMaximize = useCallback(() => {
-    maximizeWindow(win.id);
-  }, [win.id, maximizeWindow]);
+    maximizeWindow(id);
+  }, [id, maximizeWindow]);
 
-  const entry = routeRegistry[win.route];
-  if (!entry) return null;
+  const entry = routeRegistry[win?.route ?? ''];
 
-  const PageComponent = entry.component;
+  // Memoize page content — won't re-render when window frame updates (focus, position, etc.)
+  const pageContent = useMemo(() => {
+    if (!entry) return null;
+    const PageComponent = entry.component;
+    return <PageComponent />;
+  }, [entry]);
 
+  if (!win || !entry) return null;
+
+  // CSS transform for GPU-accelerated positioning
   const style: React.CSSProperties = win.maximized
     ? {
         position: 'absolute',
-        left: 0,
-        top: 0,
+        transform: 'translate(0px, 0px)',
         width: canvasBounds.width,
-        height: canvasBounds.height - 40, // leave room for taskbar
+        height: canvasBounds.height - 40,
         zIndex: win.zIndex,
       }
     : {
         position: 'absolute',
-        left: win.position.x,
-        top: win.position.y,
+        transform: `translate(${win.position.x}px, ${win.position.y}px)`,
         width: win.size.width,
         height: win.size.height,
         zIndex: win.zIndex,
@@ -113,9 +152,10 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
         isActive ? 'shadow-xl ring-1 ring-primary/20' : 'shadow-md',
       )}
       onMouseDown={() => {
-        if (!isActive) focusWindow(win.id);
+        if (!isActive) focusWindow(id);
       }}
     >
+      <WindowIdContext.Provider value={id}>
       <WindowActiveContext.Provider value={isActive}>
       <WindowContainerContext.Provider value={containerEl}>
       {/* Title Bar */}
@@ -141,7 +181,7 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
             )}
             onClick={(e) => {
               e.stopPropagation();
-              togglePin(win.id);
+              togglePin(id);
             }}
             title={win.pinned ? 'Unpin' : 'Pin'}
           >
@@ -175,7 +215,7 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
             )}
             onClick={(e) => {
               e.stopPropagation();
-              minimizeWindow(win.id);
+              minimizeWindow(id);
             }}
             title="Perkecil"
           >
@@ -190,7 +230,7 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
             )}
             onClick={(e) => {
               e.stopPropagation();
-              closeWindow(win.id);
+              closeWindow(id);
             }}
             title="Tutup"
           >
@@ -199,8 +239,8 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
         </div>
       </div>
 
-      {/* Content */}
-      <div className="flex-1 overflow-auto p-4">
+      {/* Content — CSS containment prevents internal layout changes from causing external reflows */}
+      <div className="flex-1 overflow-auto p-4" style={{ contain: 'layout style paint' }}>
         <Suspense
           fallback={
             <div className="flex h-full items-center justify-center text-muted-foreground">
@@ -208,11 +248,12 @@ export function Window({ window: win, canvasBounds }: WindowProps) {
             </div>
           }
         >
-          <PageComponent />
+          {pageContent}
         </Suspense>
       </div>
       </WindowContainerContext.Provider>
       </WindowActiveContext.Provider>
+      </WindowIdContext.Provider>
     </div>
   );
-}
+});

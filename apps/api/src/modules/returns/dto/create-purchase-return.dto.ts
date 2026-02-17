@@ -1,12 +1,9 @@
-import { IsString, IsNotEmpty, IsNumber, IsDateString, IsOptional, Min } from 'class-validator';
+import { IsString, IsNotEmpty, IsNumber, IsOptional, Min } from 'class-validator';
 
 export class CreatePurchaseReturnDto {
   @IsOptional()
   @IsString()
   purchaseHeaderId?: string;
-
-  @IsDateString({}, { message: 'Tanggal retur harus berupa tanggal valid' })
-  returnDate!: string;
 
   @IsString()
   @IsNotEmpty({ message: 'ID produk tidak boleh kosong' })

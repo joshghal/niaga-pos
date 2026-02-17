@@ -1,5 +1,5 @@
 import * as request from 'supertest';
-import { getServer, closeApp, tokens, ids } from './helpers/test-state';
+import { getServer, tokens, ids } from './helpers/test-state';
 
 describe('Phase 14 — Promo Bulk Update', () => {
   let server: any;
@@ -10,9 +10,6 @@ describe('Phase 14 — Promo Bulk Update', () => {
     server = await getServer();
   });
 
-  afterAll(async () => {
-    await closeApp();
-  });
 
   it('should create 3 test promotions for bulk update', async () => {
     for (let i = 0; i < 3; i++) {

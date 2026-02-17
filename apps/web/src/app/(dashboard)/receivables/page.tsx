@@ -4,7 +4,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday } from '@/lib/server-time';
 import { paymentsService, type OutstandingInvoice } from '@/services/payments.service';
+import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { customersService } from '@/services/customers.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
 import { Button } from '@/components/ui/button';
@@ -19,6 +21,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
 
 export default function ReceivablesPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -27,7 +30,7 @@ export default function ReceivablesPage() {
   const [loading, setLoading] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<OutstandingInvoice | null>(null);
   const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [paymentDate, setPaymentDate] = useState(getServerToday());
   const [paymentNotes, setPaymentNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('tunai');
   const [bankName, setBankName] = useState('');
@@ -36,7 +39,7 @@ export default function ReceivablesPage() {
   const [saving, setSaving] = useState(false);
   const [multiPayOpen, setMultiPayOpen] = useState(false);
   const [multiAllocations, setMultiAllocations] = useState<Record<string, number>>({});
-  const [multiPaymentDate, setMultiPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [multiPaymentDate, setMultiPaymentDate] = useState(getServerToday());
   const [multiPaymentMethod, setMultiPaymentMethod] = useState('tunai');
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
 
@@ -44,11 +47,6 @@ export default function ReceivablesPage() {
     f7: () => toast.info('Cetak belum tersedia'),
     escape: () => selectedInvoice ? closePaymentDialog() : false,
   });
-
-  useEffect(() => {
-    if (!accessToken) return;
-    loadInvoices();
-  }, [accessToken, customerId]);
 
   const loadInvoices = async () => {
     setLoading(true);
@@ -65,6 +63,13 @@ export default function ReceivablesPage() {
     }
   };
 
+  useEffect(() => {
+    if (!accessToken) return;
+    loadInvoices();
+  }, [accessToken, customerId]);
+
+  useRefreshOnFocus(loadInvoices);
+
   const fetchCustomers = useCallback(async (search: string) => {
     try {
       const res = await customersService.getCustomers({ search, limit: 20 }, accessToken || '');
@@ -80,7 +85,7 @@ export default function ReceivablesPage() {
   const openPaymentDialog = (invoice: OutstandingInvoice) => {
     setSelectedInvoice(invoice);
     setPaymentAmount(Number(invoice.remaining).toFixed(0));
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(getServerToday());
     setPaymentNotes('');
     setPaymentMethod('tunai');
     setBankName('');
@@ -114,7 +119,6 @@ export default function ReceivablesPage() {
       const result = await paymentsService.payReceivable(
         {
           saleHeaderId: selectedInvoice.id,
-          paymentDate,
           amount,
           notes: paymentNotes || undefined,
           paymentMethod: paymentMethod || undefined,
@@ -150,7 +154,7 @@ export default function ReceivablesPage() {
     setSaving(true);
     try {
       await paymentsService.payReceivableMulti(
-        { paymentDate: multiPaymentDate, paymentMethod: multiPaymentMethod, allocations },
+        { paymentMethod: multiPaymentMethod, allocations },
         accessToken,
       );
       toast.success('Pembayaran multi-faktur berhasil');
@@ -172,7 +176,7 @@ export default function ReceivablesPage() {
     setSaving(true);
     try {
       await paymentsService.batchSettleReceivables(
-        { customerId, paymentDate: new Date().toISOString().slice(0, 10) },
+        { customerId },
         accessToken,
       );
       toast.success('Semua piutang pelanggan dilunaskan');
@@ -215,7 +219,8 @@ export default function ReceivablesPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="relative flex h-full flex-col gap-4 p-4">
+      {saving && <SavingOverlay message="Menyimpan pembayaran..." />}
       <h1 className="text-xl font-bold">Piutang (Accounts Receivable)</h1>
 
       {/* Filter */}

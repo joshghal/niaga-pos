@@ -4,11 +4,15 @@ import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { getServerToday, getServerDaysAgo } from '@/lib/server-time';
 import { purchasesService } from '@/services/purchases.service';
 import { returnsService, type PurchaseReturn } from '@/services/returns.service';
+import { Camera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SavingOverlay } from '@/components/shared/saving-overlay';
+import { CameraScanner } from '@/components/shared/camera-scanner';
 
 interface PurchaseDetail {
   productId: string;
@@ -30,9 +34,10 @@ export default function PurchaseReturnsPage() {
   const [history, setHistory] = useState<PurchaseReturn[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [dateRange, setDateRange] = useState({
-    from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-    to: new Date().toISOString().slice(0, 10),
+    from: getServerDaysAgo(30),
+    to: getServerToday(),
   });
 
   useHotkeys({
@@ -147,7 +152,8 @@ export default function PurchaseReturnsPage() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="relative flex h-full flex-col gap-4 p-4">
+      {saving && <SavingOverlay message="Menyimpan retur..." />}
       <h1 className="text-xl font-bold">Retur Pembelian</h1>
 
       {/* Search */}
@@ -164,7 +170,39 @@ export default function PurchaseReturnsPage() {
         <Button onClick={handleSearch} disabled={loading} className="mt-6">
           {loading ? 'Mencari...' : 'Cari'}
         </Button>
+        <Button variant="outline" className="mt-6" onClick={() => setCameraOpen(true)} title="Scan barcode faktur">
+          <Camera className="h-4 w-4" />
+        </Button>
       </div>
+
+      <CameraScanner
+        open={cameraOpen}
+        onScan={async (code) => {
+          setCameraOpen(false);
+          setInvoiceSearch(code);
+          setLoading(true);
+          try {
+            const purchase = await purchasesService.getPurchase(code.trim(), accessToken!);
+            setSelectedPurchase(purchase);
+            setReturnItems(
+              (purchase.details || []).map((item: any) => ({
+                productId: item.productId,
+                code: item.product?.code || '',
+                name: item.product?.name || '',
+                quantity: item.quantity,
+                purchasePrice: item.purchasePrice,
+                qtyRetur: 0,
+              }))
+            );
+            toast.success('Faktur ditemukan');
+          } catch {
+            toast.error('Faktur tidak ditemukan');
+          } finally {
+            setLoading(false);
+          }
+        }}
+        onClose={() => setCameraOpen(false)}
+      />
 
       {/* Invoice Details */}
       {selectedPurchase && (
