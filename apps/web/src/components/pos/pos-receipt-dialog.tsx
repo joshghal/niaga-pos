@@ -1,14 +1,8 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { Printer } from 'lucide-react';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { useRef } from 'react';
 import { ThermalReceipt } from '@/components/receipts/thermal-receipt';
-
-type PrintFormat = 'thermal-80' | 'thermal-58' | 'dot-matrix' | 'a4';
+import { PrintDialog } from '@/components/shared/print-dialog';
 
 interface ReceiptItem {
   name: string;
@@ -24,6 +18,7 @@ interface PosReceiptDialogProps {
   invoiceNumber: string;
   saleDate: string;
   customerName: string;
+  customerAddress?: string;
   salesmanName?: string;
   paymentType?: string;
   items: ReceiptItem[];
@@ -34,6 +29,44 @@ interface PosReceiptDialogProps {
   change?: number;
   cashierName?: string;
   companyName?: string;
+  companyAddress?: string;
+  dueDate?: string;
+  downPayment?: number;
+  cardNumber?: string;
+  notes?: string;
+}
+
+/** Map FE receipt props → print server SaleData shape */
+function adaptToSaleData(props: Omit<PosReceiptDialogProps, 'open' | 'onOpenChange'>) {
+  return {
+    companyName: props.companyName || 'POS GROSIR 6.0',
+    companyAddress: props.companyAddress || '',
+    invoiceNumber: props.invoiceNumber,
+    saleDate: props.saleDate,
+    operator: props.cashierName || '',
+    salesman: props.salesmanName,
+    customerName: props.customerName,
+    customerAddress: props.customerAddress,
+    items: props.items.map((i) => ({
+      name: i.name,
+      qty: i.qty,
+      unit: i.unit,
+      price: i.sellPrice,
+      discount: 0,
+      subtotal: i.lineTotal,
+    })),
+    subtotal: props.subtotal,
+    discount: 0,
+    tax: props.taxTotal,
+    total: props.grandTotal,
+    paid: props.paidAmount ?? props.grandTotal,
+    change: props.change ?? 0,
+    paymentType: (props.paymentType || 'tunai').toUpperCase(),
+    notes: props.notes,
+    dueDate: props.dueDate,
+    downPayment: props.downPayment,
+    cardNumber: props.cardNumber,
+  };
 }
 
 export function PosReceiptDialog({
@@ -42,6 +75,7 @@ export function PosReceiptDialog({
   invoiceNumber,
   saleDate,
   customerName,
+  customerAddress,
   salesmanName,
   paymentType,
   items,
@@ -52,11 +86,22 @@ export function PosReceiptDialog({
   change,
   cashierName,
   companyName,
+  companyAddress,
+  dueDate,
+  downPayment,
+  cardNumber,
+  notes,
 }: PosReceiptDialogProps) {
   const receiptRef = useRef<HTMLDivElement>(null);
-  const [printFormat, setPrintFormat] = useState<PrintFormat>('thermal-80');
 
-  const handlePrint = () => {
+  const saleData = adaptToSaleData({
+    invoiceNumber, saleDate, customerName, customerAddress, salesmanName,
+    paymentType, items, subtotal, taxTotal, grandTotal, paidAmount,
+    change, cashierName, companyName, companyAddress, dueDate,
+    downPayment, cardNumber, notes,
+  });
+
+  const handleBrowserPrint = () => {
     if (receiptRef.current) {
       const printWindow = window.open('', '_blank', 'width=350,height=600');
       if (printWindow) {
@@ -70,59 +115,34 @@ export function PosReceiptDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle>Struk Penjualan</DialogTitle>
-        </DialogHeader>
-        <div className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Format:</span>
-          <select
-            value={printFormat}
-            onChange={(e) => setPrintFormat(e.target.value as PrintFormat)}
-            className="rounded-md border bg-background px-2 py-1 text-sm"
-            data-testid="print-format-select"
-          >
-            <option value="thermal-80">Thermal 80mm</option>
-            <option value="thermal-58">Thermal 58mm</option>
-            <option value="dot-matrix">Dot Matrix</option>
-            <option value="a4">A4</option>
-          </select>
+    <PrintDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Cetak Struk"
+      defaultFormat="thermal-80"
+      data={saleData}
+      onBrowserPrint={handleBrowserPrint}
+      preview={
+        <div ref={receiptRef}>
+          <ThermalReceipt
+            companyName={companyName || 'POS GROSIR 6.0'}
+            companyAddress={companyAddress || ''}
+            invoiceNumber={invoiceNumber}
+            saleDate={saleDate}
+            customerName={customerName}
+            customerAddress={customerAddress}
+            salesmanName={salesmanName}
+            paymentType={paymentType}
+            items={items}
+            subtotal={subtotal}
+            taxTotal={taxTotal}
+            grandTotal={grandTotal}
+            paidAmount={paidAmount}
+            change={change}
+            cashierName={cashierName}
+          />
         </div>
-        <div ref={receiptRef} className="flex justify-center">
-          {(printFormat === 'thermal-80' || printFormat === 'thermal-58') ? (
-            <ThermalReceipt
-              companyName={companyName || 'POS GROSIR 6.0'}
-              companyAddress=""
-              invoiceNumber={invoiceNumber}
-              saleDate={saleDate}
-              customerName={customerName}
-              salesmanName={salesmanName}
-              paymentType={paymentType}
-              items={items}
-              subtotal={subtotal}
-              taxTotal={taxTotal}
-              grandTotal={grandTotal}
-              paidAmount={paidAmount}
-              change={change}
-              cashierName={cashierName}
-            />
-          ) : (
-            <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-              Format ini memerlukan print server
-            </div>
-          )}
-        </div>
-        <DialogFooter className="flex gap-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Tutup
-          </Button>
-          <Button onClick={handlePrint}>
-            <Printer className="mr-2 h-4 w-4" />
-            Cetak
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      }
+    />
   );
 }

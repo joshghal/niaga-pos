@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday, getServerDaysAgo } from '@/lib/server-time';
 import { purchasesService } from '@/services/purchases.service';
 import { returnsService, type PurchaseReturn } from '@/services/returns.service';
@@ -40,12 +41,44 @@ export default function PurchaseReturnsPage() {
     to: getServerToday(),
   });
 
+  const { print, isConnected } = usePrintServer();
+
   useHotkeys({
     f4: () => handleSave(),
     f6: () => {
       setSelectedPurchase(null);
       setReturnItems([]);
       setInvoiceSearch('');
+    },
+    f7: () => {
+      if (!selectedPurchase || returnItems.length === 0) {
+        toast.info('Tidak ada data retur untuk dicetak');
+        return;
+      }
+      const returnData = {
+        companyName: 'POS GROSIR 6.0',
+        returnNumber: `RB-${Date.now()}`,
+        returnDate: getServerToday(),
+        originalInvoice: selectedPurchase.invoiceNumber || '',
+        supplierName: selectedPurchase.supplier?.name || '',
+        operator: '',
+        returnType: 'purchase',
+        items: returnItems.filter((i: any) => i.returnQty > 0).map((i: any) => ({
+          name: i.productName || i.name || '',
+          qty: i.returnQty,
+          unit: i.unit || 'PCS',
+          price: Number(i.purchasePrice || i.price) || 0,
+          subtotal: (i.returnQty || 0) * (Number(i.purchasePrice || i.price) || 0),
+        })),
+        total: returnItems.filter((i: any) => i.returnQty > 0).reduce((sum: number, i: any) =>
+          sum + (i.returnQty || 0) * (Number(i.purchasePrice || i.price) || 0), 0),
+      };
+      if (isConnected) {
+        print('return-receipt', returnData);
+        toast.success('Mencetak nota retur...');
+      } else {
+        toast.info('Print server tidak terhubung');
+      }
     },
     escape: () => {
       if (selectedPurchase || returnItems.length || invoiceSearch) {

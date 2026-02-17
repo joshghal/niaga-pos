@@ -13,9 +13,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 import { salesmanService } from '@/services/salesman.service';
+import { settingsService } from '@/services/settings.service';
 
 interface Commission {
   id: string;
@@ -32,11 +35,48 @@ export default function CommissionsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const { print, isConnected } = usePrintServer();
+
   // Form state
   const [formData, setFormData] = useState({
     paymentDate: getServerToday(),
     salesmanId: '',
     amount: '',
+  });
+
+  useHotkeys({
+    f7: async () => {
+      if (commissions.length === 0) {
+        toast.info('Tidak ada data komisi');
+        return;
+      }
+      try {
+        const info = await settingsService.getCompanyInfo(accessToken || '');
+        const commissionData = {
+          companyName: info.company_name || 'POS GROSIR 6.0',
+          companyAddress: info.company_address || '',
+          receiptNumber: `KK-${Date.now()}`,
+          paymentDate: getServerToday(),
+          salesmanName: commissions[0]?.salesman?.name || '',
+          salesmanCode: '',
+          periodFrom: '',
+          periodTo: '',
+          totalSales: 0,
+          commissionRate: 0,
+          commissionAmount: commissions.reduce((sum, c) => sum + Number(c.amount), 0),
+          operator: '',
+        };
+        if (isConnected) {
+          print('commission-receipt', commissionData);
+          toast.success('Mencetak kwitansi komisi...');
+        } else {
+          window.print();
+        }
+      } catch {
+        toast.error('Gagal mencetak');
+      }
+    },
+    escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 
   const columns: ColumnDef<Commission>[] = [

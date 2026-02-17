@@ -58,7 +58,7 @@ export default function CashPage() {
 
   useHotkeys({
     f2: () => setDialogOpen(true),
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: () => window.print(),
     escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 

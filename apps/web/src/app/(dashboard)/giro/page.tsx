@@ -36,7 +36,7 @@ export default function GiroPage() {
   const [dateTo, setDateTo] = useState('');
 
   useHotkeys({
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: () => window.print(),
     escape: () => bounceDialogOpen ? closeBounceDialog() : false,
   });
 

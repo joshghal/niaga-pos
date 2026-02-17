@@ -61,6 +61,8 @@ interface ReportPageProps<T> {
   // Export
   onExport?: (data: T[]) => void;
   onPrint?: (data: T[]) => void;
+  // Company name shown on print header
+  companyName?: string;
 }
 
 export function ReportPage<T>({
@@ -71,6 +73,7 @@ export function ReportPage<T>({
   grandTotal,
   onExport,
   onPrint,
+  companyName,
 }: ReportPageProps<T>) {
   const accessToken = useAuthStore((s) => s.accessToken);
 
@@ -106,6 +109,15 @@ export function ReportPage<T>({
       {/* Header */}
       <h1 className="text-xl font-bold">{title}</h1>
 
+      {/* Print header — hidden on screen, visible on print */}
+      <div className="print-only" style={{ textAlign: 'center', marginBottom: '16px' }}>
+        <div style={{ fontSize: '18px', fontWeight: 'bold' }}>{companyName || 'POS GROSIR 6.0'}</div>
+        <div style={{ fontSize: '16px', fontWeight: 'bold', marginTop: '8px' }}>{title}</div>
+        <div style={{ fontSize: '12px', marginTop: '4px' }}>
+          Periode: {dateFrom} s/d {dateTo}
+        </div>
+      </div>
+
       {/* Filter Bar (VB6: Frame filter with DTPickers) */}
       <div className="flex flex-wrap items-end gap-3 rounded-md border bg-muted/30 px-3 py-2">
         <div className="flex items-center gap-2">
@@ -138,18 +150,22 @@ export function ReportPage<T>({
 
         <div className="flex-1" />
 
-        {onPrint && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onPrint(data)}
-            disabled={data.length === 0}
-            className="gap-1.5 text-xs"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Cetak
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            if (onPrint) {
+              onPrint(data);
+            } else {
+              window.print();
+            }
+          }}
+          disabled={data.length === 0}
+          className="gap-1.5 text-xs"
+        >
+          <Printer className="h-3.5 w-3.5" />
+          Cetak
+        </Button>
         <Button
           variant="outline"
           size="sm"

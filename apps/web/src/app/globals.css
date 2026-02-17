@@ -69,3 +69,47 @@
     filter: invert(0.8);
   }
 }
+
+/* Print styles */
+@media print {
+  nav,
+  [data-sidebar],
+  [data-statusbar],
+  [data-toolbar],
+  button,
+  input,
+  select,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    min-width: auto !important;
+  }
+
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+  }
+
+  table {
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+}
+
+.print-only {
+  display: none;
+}

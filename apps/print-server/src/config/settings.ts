@@ -3,6 +3,7 @@ export interface PrintServerConfig {
   printerName: string;
   printerPort: string;
   defaultFormat: string;
+  transport: 'auto' | 'driver' | 'tcp' | 'device';
 }
 
 export function getConfig(): PrintServerConfig {
@@ -11,5 +12,6 @@ export function getConfig(): PrintServerConfig {
     printerName: process.env.PRINTER_NAME || 'default',
     printerPort: process.env.PRINTER_PORT || 'USB001',
     defaultFormat: process.env.DEFAULT_FORMAT || 'thermal-80',
+    transport: (process.env.PRINT_TRANSPORT as PrintServerConfig['transport']) || 'auto',
   };
 }

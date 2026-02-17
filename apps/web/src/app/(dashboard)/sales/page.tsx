@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { salesService, type Sale } from '@/services/sales.service';
+import { settingsService } from '@/services/settings.service';
 import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { customersService } from '@/services/customers.service';
 import { authService } from '@/services/auth.service';
@@ -49,9 +51,56 @@ export default function SalesListPage() {
   const [supervisorPassword, setSupervisorPassword] = useState('');
   const [pendingCancelSale, setPendingCancelSale] = useState<Sale | null>(null);
   const [passwordError, setPasswordError] = useState('');
+  const { print, isConnected } = usePrintServer();
+
+  const handlePrintSale = useCallback(async (sale: Sale) => {
+    if (!accessToken) return;
+    try {
+      const detail = await salesService.getSale(sale.id, accessToken);
+      const info = await settingsService.getCompanyInfo(accessToken);
+      const saleData = {
+        companyName: info.company_name || 'POS GROSIR 6.0',
+        companyAddress: info.company_address || '',
+        invoiceNumber: detail.invoiceNumber,
+        saleDate: detail.saleDate,
+        operator: user?.fullName || '',
+        salesman: '',
+        customerName: detail.customer?.name,
+        items: (detail.items || []).map((d: any) => ({
+          name: d.product?.name || d.productName || '',
+          qty: d.quantity,
+          unit: d.product?.unit || 'PCS',
+          price: Number(d.sellPrice),
+          discount: Number(d.discountPct) || 0,
+          subtotal: Number(d.lineTotal),
+        })),
+        subtotal: Number(detail.total),
+        discount: Number(detail.discount) || 0,
+        tax: 0,
+        total: Number(detail.total),
+        paid: Number(detail.totalPaid) || Number(detail.total),
+        change: 0,
+        paymentType: (detail.paymentType || '').toUpperCase(),
+      };
+      if (isConnected) {
+        print('thermal-80', saleData);
+        toast.success('Mencetak struk...');
+      } else {
+        toast.info('Print server tidak terhubung');
+      }
+    } catch {
+      toast.error('Gagal mengambil detail penjualan');
+    }
+  }, [accessToken, isConnected, print, user]);
 
   useHotkeys({
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: () => {
+      if (selectedSale) {
+        handlePrintSale(selectedSale);
+      } else {
+        toast.info('Pilih penjualan untuk dicetak');
+      }
+    },
     escape: () => {
       if (cancelDialogSale) { setCancelDialogSale(null); return; }
       if (selectedSale) { setSelectedSale(null); return; }

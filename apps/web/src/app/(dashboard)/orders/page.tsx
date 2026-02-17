@@ -16,10 +16,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { reorderService } from '@/services/reorder.service';
 import { suppliersService } from '@/services/suppliers.service';
 import { purchaseOrdersService, PurchaseOrder } from '@/services/purchase-orders.service';
+import { settingsService } from '@/services/settings.service';
 import { Badge } from '@/components/ui/badge';
 
 interface ReorderSuggestion {
@@ -77,9 +79,45 @@ export default function OrdersPage() {
   const [poLoading, setPoLoading] = useState(false);
   const [poPagination, setPoPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
 
+  const { print, isConnected } = usePrintServer();
+
   useHotkeys({
     f4: () => handleSaveOrder(),
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: async () => {
+      if (!accessToken || suggestions.length === 0) {
+        toast.info('Tidak ada data pesanan');
+        return;
+      }
+      try {
+        const info = await settingsService.getCompanyInfo(accessToken);
+        const poData = {
+          companyName: info.company_name || 'POS GROSIR 6.0',
+          companyAddress: info.company_address || '',
+          poNumber: `PO-${Date.now()}`,
+          orderDate: getServerToday(),
+          supplierName: '',
+          items: suggestions.map((s) => ({
+            name: s.productName,
+            qty: s.orderQty,
+            unit: s.unit,
+            price: s.purchasePrice,
+            subtotal: s.orderQty * s.purchasePrice,
+          })),
+          subtotal: suggestions.reduce((sum, s) => sum + s.orderQty * s.purchasePrice, 0),
+          tax: 0,
+          total: suggestions.reduce((sum, s) => sum + s.orderQty * s.purchasePrice, 0),
+          operator: '',
+        };
+        if (isConnected) {
+          print('purchase-order', poData);
+          toast.success('Mencetak nota pesanan...');
+        } else {
+          toast.info('Print server tidak terhubung');
+        }
+      } catch {
+        toast.error('Gagal mencetak');
+      }
+    },
     escape: () => {
       if (suggestions.length > 0 || supplierId) {
         setSuggestions([]);

@@ -101,6 +101,7 @@ describe('Thermal 80mm Formatter', () => {
       {
         name: 'Indomie Goreng',
         qty: 10,
+        unit: 'PCS',
         price: 3500,
         discount: 0,
         subtotal: 35000,
@@ -108,6 +109,7 @@ describe('Thermal 80mm Formatter', () => {
       {
         name: 'Aqua 600ml',
         qty: 24,
+        unit: 'BTL',
         price: 2000,
         discount: 5,
         subtotal: 45600,
@@ -185,7 +187,7 @@ describe('Thermal 58mm Formatter', () => {
     saleDate: '2026-02-12',
     operator: 'Kasir1',
     items: [
-      { name: 'Buku Tulis', qty: 5, price: 3000, discount: 0, subtotal: 15000 },
+      { name: 'Buku Tulis', qty: 5, unit: 'PCS', price: 3000, discount: 0, subtotal: 15000 },
     ],
     subtotal: 15000,
     discount: 0,

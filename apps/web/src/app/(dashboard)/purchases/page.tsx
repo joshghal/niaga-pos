@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { purchasesService } from '@/services/purchases.service';
+import { settingsService } from '@/services/settings.service';
 import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { suppliersService } from '@/services/suppliers.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
@@ -47,9 +49,54 @@ export default function PurchaseListPage() {
 
   // Detail dialog
   const [selectedPurchase, setSelectedPurchase] = useState<PurchaseListItem | null>(null);
+  const { print, isConnected } = usePrintServer();
+
+  const handlePrintPurchase = useCallback(async (purchase: PurchaseListItem) => {
+    if (!accessToken) return;
+    try {
+      const detail = await purchasesService.getPurchase(purchase.id, accessToken);
+      const info = await settingsService.getCompanyInfo(accessToken);
+      const purchaseData = {
+        companyName: info.company_name || 'POS GROSIR 6.0',
+        companyAddress: info.company_address || '',
+        invoiceNumber: detail.data.invoiceNumber,
+        purchaseDate: detail.data.purchaseDate,
+        supplierName: detail.data.supplier?.name || '',
+        supplierCode: detail.data.supplier?.code || '',
+        operator: '',
+        items: (detail.data.details || []).map((d: any) => ({
+          name: d.product?.name || '',
+          qty: d.quantity,
+          unit: d.product?.unit || 'PCS',
+          price: Number(d.purchasePrice),
+          subtotal: Number(d.lineTotal),
+        })),
+        subtotal: Number(detail.data.subtotal) || Number(detail.data.total),
+        discount: 0,
+        tax: Number(detail.data.tax) || 0,
+        total: Number(detail.data.total),
+        paymentType: (detail.data.purchaseType || '').toUpperCase(),
+        notes: detail.data.notes,
+      };
+      if (isConnected) {
+        print('purchase-receipt', purchaseData);
+        toast.success('Mencetak nota pembelian...');
+      } else {
+        toast.info('Print server tidak terhubung');
+      }
+    } catch {
+      toast.error('Gagal mengambil detail pembelian');
+    }
+  }, [accessToken, isConnected, print]);
 
   useHotkeys({
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: () => {
+      if (selectedPurchase) {
+        handlePrintPurchase(selectedPurchase);
+      } else {
+        toast.info('Pilih pembelian untuk dicetak');
+      }
+    },
     escape: () => {
       if (selectedPurchase) { setSelectedPurchase(null); return; }
       return false;

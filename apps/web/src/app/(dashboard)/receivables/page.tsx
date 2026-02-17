@@ -4,8 +4,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { paymentsService, type OutstandingInvoice } from '@/services/payments.service';
+import { settingsService } from '@/services/settings.service';
 import { useRefreshOnFocus } from '@/components/window-manager/window-context';
 import { customersService } from '@/services/customers.service';
 import { ComboboxSearch } from '@/components/shared/combobox-search';
@@ -43,8 +45,45 @@ export default function ReceivablesPage() {
   const [multiPaymentMethod, setMultiPaymentMethod] = useState('tunai');
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
 
+  const { print, isConnected } = usePrintServer();
+
+  const handlePrintKwitansi = useCallback(async (invoice: OutstandingInvoice) => {
+    if (!accessToken) return;
+    try {
+      const info = await settingsService.getCompanyInfo(accessToken);
+      const kwitansiData = {
+        companyName: info.company_name || 'POS GROSIR 6.0',
+        companyAddress: info.company_address || '',
+        receiptNumber: `KP-${Date.now()}`,
+        receiptDate: getServerToday(),
+        customerName: invoice.customer?.name || '',
+        type: 'receivable',
+        invoiceNumber: invoice.invoiceNumber,
+        invoiceTotal: Number(invoice.total),
+        paidAmount: Number(invoice.paid) || 0,
+        remaining: Number(invoice.remaining),
+        paymentMethod: 'tunai',
+        operator: '',
+      };
+      if (isConnected) {
+        print('kwitansi-piutang', kwitansiData);
+        toast.success('Mencetak kwitansi...');
+      } else {
+        toast.info('Print server tidak terhubung');
+      }
+    } catch {
+      toast.error('Gagal mencetak kwitansi');
+    }
+  }, [accessToken, isConnected, print]);
+
   useHotkeys({
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: () => {
+      if (selectedInvoice) {
+        handlePrintKwitansi(selectedInvoice);
+      } else {
+        toast.info('Pilih faktur untuk dicetak');
+      }
+    },
     escape: () => selectedInvoice ? closePaymentDialog() : false,
   });
 

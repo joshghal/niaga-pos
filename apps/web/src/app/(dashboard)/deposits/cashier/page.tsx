@@ -12,8 +12,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
+import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
+import { settingsService } from '@/services/settings.service';
 
 interface CashierDeposit {
   id: string;
@@ -30,11 +33,50 @@ export default function CashierDepositsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const { print, isConnected } = usePrintServer();
+
   // Form state
   const [formData, setFormData] = useState({
     depositDate: getServerToday(),
     cashierName: '',
     amount: '',
+  });
+
+  useHotkeys({
+    f7: async () => {
+      if (deposits.length === 0) {
+        toast.info('Tidak ada data setor kasir');
+        return;
+      }
+      try {
+        const info = await settingsService.getCompanyInfo(accessToken || '');
+        const cashierData = {
+          companyName: info.company_name || 'POS GROSIR 6.0',
+          companyAddress: info.company_address || '',
+          receiptNumber: `SK-${Date.now()}`,
+          depositDate: getServerToday(),
+          cashierName: deposits[0]?.cashierName || '',
+          shiftStart: '',
+          shiftEnd: '',
+          totalCash: 0,
+          totalCard: 0,
+          totalTransfer: 0,
+          totalSales: 0,
+          depositAmount: deposits.reduce((sum, d) => sum + Number(d.amount), 0),
+          difference: 0,
+          operator: '',
+        };
+        if (isConnected) {
+          print('cashier-deposit', cashierData);
+          toast.success('Mencetak struk setor kasir...');
+        } else {
+          window.print();
+        }
+      } catch {
+        toast.error('Gagal mencetak');
+      }
+    },
+    escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 
   const columns: ColumnDef<CashierDeposit>[] = [

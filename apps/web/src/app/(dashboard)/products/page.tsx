@@ -6,6 +6,7 @@ import { PlusCircle, Check, ChevronsUpDown, Plus, Trash2, X, FolderTree, FileSpr
 import { CameraScanner } from '@/components/shared/camera-scanner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useWindowStore } from '@/hooks/use-window-store';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { productsService, Product } from '@/services/products.service';
 import { categoriesService, Category } from '@/services/categories.service';
@@ -707,9 +708,26 @@ export default function ProductsPage() {
   // ── VB6 toolbar handlers ───────────────────────────────────────────────
   const { openWindow } = useWindowStore();
   const hk = getHotkeyMap();
+  const { printBarcode, isConnected: printerConnected } = usePrintServer();
 
   const handlePrint = () => {
-    toast.info('Cetak data barang — fitur print sedang dalam pengembangan');
+    if (!selectedRowId) {
+      toast.info('Pilih barang untuk cetak label barcode');
+      return;
+    }
+    const product = rows.find((r) => r.id === selectedRowId);
+    if (!product) return;
+    const code = String(product.code || '');
+    if (!code) {
+      toast.info('Barang tidak memiliki kode');
+      return;
+    }
+    if (printerConnected) {
+      printBarcode(code);
+      toast.success(`Mencetak barcode: ${code}`);
+    } else {
+      toast.info('Print server tidak terhubung');
+    }
   };
 
   const handleOpenCategories = () => {

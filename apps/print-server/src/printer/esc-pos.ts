@@ -80,6 +80,19 @@ export class EscPosBuilder {
     return this;
   }
 
+  barcode(code: string, height = 80): this {
+    // Set barcode height
+    this.buffer.push(`${GS}h${String.fromCharCode(height)}`);
+    // Set HRI position below
+    this.buffer.push(`${GS}H\x02`);
+    // Set barcode width
+    this.buffer.push(`${GS}w\x02`);
+    // Print CODE128
+    this.buffer.push(`${GS}k\x49${String.fromCharCode(code.length)}${code}`);
+    this.buffer.push(COMMANDS.LINE_FEED);
+    return this;
+  }
+
   cut(): this {
     this.newLine(3);
     this.buffer.push(COMMANDS.CUT);

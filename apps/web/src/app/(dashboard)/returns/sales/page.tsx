@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday, getServerDaysAgo } from '@/lib/server-time';
 import { salesService, type Sale } from '@/services/sales.service';
 import { productsService } from '@/services/products.service';
@@ -43,12 +44,44 @@ export default function SaleReturnsPage() {
     to: getServerToday(),
   });
 
+  const { print, isConnected } = usePrintServer();
+
   useHotkeys({
     f4: () => handleSave(),
     f6: () => {
       setSelectedSale(null);
       setReturnItems([]);
       setInvoiceSearch('');
+    },
+    f7: () => {
+      if (!selectedSale || returnItems.length === 0) {
+        toast.info('Tidak ada data retur untuk dicetak');
+        return;
+      }
+      const returnData = {
+        companyName: 'POS GROSIR 6.0',
+        returnNumber: `RJ-${Date.now()}`,
+        returnDate: getServerToday(),
+        originalInvoice: selectedSale.invoiceNumber,
+        customerName: selectedSale.customer?.name || '',
+        operator: '',
+        returnType: 'sale',
+        items: returnItems.filter((i: any) => i.returnQty > 0).map((i: any) => ({
+          name: i.productName || i.name || '',
+          qty: i.returnQty,
+          unit: i.unit || 'PCS',
+          price: Number(i.sellPrice) || 0,
+          subtotal: (i.returnQty || 0) * (Number(i.sellPrice) || 0),
+        })),
+        total: returnItems.filter((i: any) => i.returnQty > 0).reduce((sum: number, i: any) =>
+          sum + (i.returnQty || 0) * (Number(i.sellPrice) || 0), 0),
+      };
+      if (isConnected) {
+        print('return-receipt', returnData);
+        toast.success('Mencetak nota retur...');
+      } else {
+        toast.info('Print server tidak terhubung');
+      }
     },
     escape: () => {
       if (selectedSale || returnItems.length || invoiceSearch) {

@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { inventoryService } from '@/services/inventory.service';
 import { productsService } from '@/services/products.service';
@@ -68,8 +69,36 @@ export default function TransfersPage() {
   });
   const [cameraOpen, setCameraOpen] = useState(false);
 
+  const { print, isConnected } = usePrintServer();
+
   useHotkeys({
     f2: () => handleAdd(),
+    f7: () => {
+      if (transfers.length === 0) {
+        toast.info('Tidak ada data transfer');
+        return;
+      }
+      const transferData = {
+        companyName: 'POS GROSIR 6.0',
+        transferNumber: `TF-${Date.now()}`,
+        transferDate: getServerToday(),
+        fromWarehouse: 'Gudang Utama',
+        toWarehouse: '',
+        transferType: '',
+        operator: '',
+        items: transfers.map((t) => ({
+          name: t.product?.name || '',
+          qty: t.quantity,
+          unit: 'PCS',
+        })),
+      };
+      if (isConnected) {
+        print('transfer-note', transferData);
+        toast.success('Mencetak nota transfer...');
+      } else {
+        window.print();
+      }
+    },
     escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 

@@ -12,6 +12,7 @@ export interface SaleData {
   items: Array<{
     name: string;
     qty: number;
+    unit: string;
     price: number;
     discount: number;
     subtotal: number;
@@ -27,6 +28,11 @@ export interface SaleData {
   pointBalance?: number;
   footerNote1?: string;
   footerNote2?: string;
+  customerCode?: string;
+  dueDate?: string;
+  downPayment?: number;
+  cardNumber?: string;
+  outstandingDebt?: number;
 }
 
 export function formatThermal80(data: SaleData): string {
@@ -62,7 +68,7 @@ export function formatThermal80(data: SaleData): string {
     const name =
       item.name.length > W ? item.name.substring(0, W) : item.name;
     b.text(name).newLine();
-    const qtyPrice = `  ${item.qty} x ${formatCurrency(item.price)}`;
+    const qtyPrice = `  ${item.qty} ${item.unit} x ${formatCurrency(item.price)}`;
     const discStr = item.discount > 0 ? ` (${item.discount}%)` : '';
     b.twoColumn(qtyPrice + discStr, formatCurrency(item.subtotal), W);
   }
@@ -82,6 +88,19 @@ export function formatThermal80(data: SaleData): string {
     .twoColumn('Bayar', formatCurrency(data.paid), W)
     .twoColumn('Kembali', formatCurrency(data.change), W)
     .twoColumn('Pembayaran', data.paymentType, W);
+
+  if (data.dueDate) {
+    b.twoColumn('Jatuh Tempo', data.dueDate, W);
+  }
+  if (data.downPayment !== undefined && data.downPayment > 0) {
+    b.twoColumn('DP', formatCurrency(data.downPayment), W);
+  }
+  if (data.cardNumber) {
+    b.twoColumn('No Kartu', data.cardNumber, W);
+  }
+  if (data.outstandingDebt !== undefined) {
+    b.twoColumn('Sisa Hutang', formatCurrency(data.outstandingDebt), W);
+  }
 
   if (data.pointBalance !== undefined) {
     b.separator('-', W).twoColumn('Saldo Poin', String(data.pointBalance), W);

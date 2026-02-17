@@ -14,9 +14,11 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { useAuthStore } from '@/hooks/use-auth';
 import { useHotkeys } from '@/hooks/use-hotkeys';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { getServerToday } from '@/lib/server-time';
 import { financeService } from '@/services/finance.service';
 import { customersService } from '@/services/customers.service';
+import { settingsService } from '@/services/settings.service';
 
 interface CustomerDeposit {
   id: string;
@@ -43,9 +45,39 @@ export default function CustomerDepositsPage() {
     notes: '',
   });
 
+  const { print, isConnected } = usePrintServer();
+
   useHotkeys({
     f2: () => { if (selectedCustomerId) handleAdd(); },
-    f7: () => toast.info('Cetak belum tersedia'),
+    f7: async () => {
+      if (!accessToken || deposits.length === 0) {
+        toast.info('Tidak ada data deposit');
+        return;
+      }
+      try {
+        const info = await settingsService.getCompanyInfo(accessToken);
+        const depositData = {
+          companyName: info.company_name || 'POS GROSIR 6.0',
+          companyAddress: info.company_address || '',
+          receiptNumber: `DP-${Date.now()}`,
+          depositDate: getServerToday(),
+          customerName: '',
+          customerCode: '',
+          amount: balance,
+          previousBalance: 0,
+          newBalance: balance,
+          operator: '',
+        };
+        if (isConnected) {
+          print('deposit-receipt', depositData);
+          toast.success('Mencetak struk deposit...');
+        } else {
+          toast.info('Print server tidak terhubung');
+        }
+      } catch {
+        toast.error('Gagal mencetak');
+      }
+    },
     escape: () => dialogOpen ? setDialogOpen(false) : false,
   });
 

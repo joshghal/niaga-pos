@@ -8,6 +8,7 @@ import { useAuthStore } from '@/hooks/use-auth';
 import { salesService, type CreateSalePayload } from '@/services/sales.service';
 import { settingsService } from '@/services/settings.service';
 import { getServerNow } from '@/lib/server-time';
+import { usePrintServer } from '@/hooks/use-print-server';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -61,6 +62,7 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
   const accessToken = useAuthStore((s) => s.accessToken);
   const user = useAuthStore((s) => s.user);
 
+  const { openDrawer } = usePrintServer();
   const [saving, setSaving] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -223,6 +225,9 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
         change: paidAmount ? paidAmount - savedGrandTotal : undefined,
         cashierName: user?.fullName,
       });
+
+      // VB6: cash drawer opens on payment Enter
+      openDrawer();
 
       clear();
       setShowPayment(false);

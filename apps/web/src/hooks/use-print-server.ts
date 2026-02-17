@@ -1,5 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
+export interface PrinterInfo {
+  name: string;
+  portName: string;
+  isDefault: boolean;
+}
+
 interface PrintServerStatus {
   connected: boolean;
   printer: string;
@@ -8,11 +14,13 @@ interface PrintServerStatus {
 interface PrintServerHook {
   status: PrintServerStatus;
   isConnected: boolean;
-  print: (format: string, data: any) => void;
+  printers: PrinterInfo[];
+  print: (format: string, data: any, printer?: string) => void;
   openDrawer: () => void;
   cutPaper: () => void;
   printBarcode: (code: string, type?: string) => void;
   configure: (printer: string, port?: string) => void;
+  listPrinters: () => void;
 }
 
 const PRINT_SERVER_URL =
@@ -23,6 +31,7 @@ export function usePrintServer(): PrintServerHook {
     connected: false,
     printer: '',
   });
+  const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -39,6 +48,8 @@ export function usePrintServer(): PrintServerHook {
           const msg = JSON.parse(event.data);
           if (msg.type === 'status') {
             setStatus({ connected: msg.connected, printer: msg.printer });
+          } else if (msg.type === 'printers-list') {
+            setPrinters(msg.printers || []);
           } else if (msg.type === 'error') {
             console.error('[PrintServer] Error:', msg.message);
           } else if (msg.type === 'print-complete') {
@@ -82,12 +93,15 @@ export function usePrintServer(): PrintServerHook {
   return {
     status,
     isConnected: status.connected,
-    print: (format, data) => send({ type: 'print', format, data }),
+    printers,
+    print: (format, data, printer) =>
+      send({ type: 'print', format, data, ...(printer ? { printer } : {}) }),
     openDrawer: () => send({ type: 'open-drawer' }),
     cutPaper: () => send({ type: 'cut-paper' }),
     printBarcode: (code, type = 'code128') =>
       send({ type: 'print-barcode', code, barcodeType: type }),
     configure: (printer, port) =>
       send({ type: 'configure', printer, port }),
+    listPrinters: () => send({ type: 'list-printers' }),
   };
 }
