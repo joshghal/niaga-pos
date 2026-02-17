@@ -37,6 +37,9 @@ coverage/
 # Docker
 docker-data/
 
+# SSL Certificates
+*.pem
+
 # Logs
 *.log
 npm-debug.log*
