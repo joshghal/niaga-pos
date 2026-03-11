@@ -41,15 +41,16 @@ export const reorderService = {
     if (params?.supplierId) qs.set('supplierId', params.supplierId);
     if (params?.categoryId) qs.set('categoryId', String(params.categoryId));
     if (params?.showAll) qs.set('showAll', 'true');
-    return apiClient.get(`/reorder/suggestions?${qs.toString()}`, { token });
+    const res = await apiClient.get<{ data: ReorderSuggestion[] }>(`/reorder/suggestions?${qs.toString()}`, { token });
+    return Array.isArray(res) ? res : (res as any).data ?? res;
   },
 
   async calculate(
     data: { method: 'stockMax' | 'movement'; dateFrom?: string; dateTo?: string; supplierId?: string; categoryId?: number; showAll?: boolean },
     token?: string,
   ): Promise<ReorderSuggestion[]> {
-    const res = await apiClient.post<ReorderSuggestion[]>('/reorder/calculate', data, { token });
-    return res;
+    const res = await apiClient.post<{ data: ReorderSuggestion[] }>('/reorder/calculate', data, { token });
+    return Array.isArray(res) ? res : (res as any).data ?? res;
   },
 
   async getMovement(
@@ -62,7 +63,8 @@ export const reorderService = {
     if (params.supplierId) qs.set('supplierId', params.supplierId);
     if (params.categoryId) qs.set('categoryId', String(params.categoryId));
     if (params.showAll) qs.set('showAll', 'true');
-    return apiClient.get(`/reorder/movement?${qs.toString()}`, { token });
+    const res = await apiClient.get<{ data: ReorderMovement[] }>(`/reorder/movement?${qs.toString()}`, { token });
+    return Array.isArray(res) ? res : (res as any).data ?? res;
   },
 
   async saveReorder(

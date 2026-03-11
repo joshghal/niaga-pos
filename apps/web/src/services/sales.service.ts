@@ -54,7 +54,7 @@ export interface Sale {
 
 export const salesService = {
   async createSale(payload: CreateSalePayload, token: string) {
-    return apiClient.post<{ message: string; data: { id: string; invoiceNumber: string } }>(
+    return apiClient.post<{ message: string; data: { id: string; invoiceNumber: string; warnings?: string[] } }>(
       '/sales',
       payload,
       { token }
@@ -72,7 +72,7 @@ export const salesService = {
   },
 
   async correctSale(id: string, payload: CreateSalePayload, token: string) {
-    return apiClient.put<{ message: string; data: { id: string; invoiceNumber: string } }>(
+    return apiClient.put<{ message: string; data: { id: string; invoiceNumber: string; warnings?: string[] } }>(
       `/sales/${id}`,
       payload,
       { token }

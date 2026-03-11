@@ -205,6 +205,12 @@ export function PosSaveButton({ isUmum, creditLimit, outstandingAr, customerName
       const invoiceNumber = result.data.invoiceNumber;
       toast.success(`Penjualan berhasil: ${invoiceNumber}`);
 
+      // Show low-stock warnings from backend
+      const saleWarnings: string[] = result.data.warnings || [];
+      for (const w of saleWarnings) {
+        toast.warning(w, { duration: 8000 });
+      }
+
       setReceiptData({
         invoiceNumber,
         saleDate: savedSaleDate,

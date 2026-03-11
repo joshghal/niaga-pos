@@ -394,17 +394,18 @@ export default function OrdersPage() {
   };
 
   useEffect(() => {
-    if (activeTab === 'history') {
+    if (activeTab === 'suggestions') {
+      handleShowSuggestions();
+    } else if (activeTab === 'history') {
       loadHistory();
-    }
-    if (activeTab === 'purchase-orders') {
+    } else if (activeTab === 'purchase-orders') {
       loadPurchaseOrders();
     }
   }, [activeTab, accessToken, poPagination.page]);
 
   useRefreshOnFocus(() => {
     if (activeTab === 'suggestions') {
-      if (suggestions.length > 0) handleShowSuggestions();
+      handleShowSuggestions();
     } else if (activeTab === 'history') {
       loadHistory();
     } else if (activeTab === 'purchase-orders') {

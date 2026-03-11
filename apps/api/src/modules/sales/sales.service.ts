@@ -447,6 +447,24 @@ export class SalesService {
           // E1: stockActual is reconciled by consumeFifo (FIFO sums)
         }
 
+        // Post-FIFO: Check which sold products dropped below minStock
+        const soldProductIds = [...new Set(dto.items.map((i) => i.productId))];
+        const lowStockProducts = await tx.product.findMany({
+          where: {
+            id: { in: soldProductIds },
+            isService: false,
+            minStock: { gt: 0 },
+          },
+          select: { code: true, name: true, stockActual: true, minStock: true },
+        });
+        for (const p of lowStockProducts) {
+          if (new Decimal(p.stockActual).lte(new Decimal(p.minStock))) {
+            warnings.push(
+              `Stok ${p.code} (${p.name}) di bawah minimum — sisa: ${Number(p.stockActual)}, min: ${Number(p.minStock)}`,
+            );
+          }
+        }
+
         // Apply header-level discount
         let total = subtotal;
         if (headerDiscount.gt(0)) {
